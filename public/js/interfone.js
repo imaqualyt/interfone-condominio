@@ -177,7 +177,9 @@
     }
     terminou(m) {
       this.pararToque();
-      if (this.call) this.encerrarLocal(m.texto || 'Chamada encerrada', m.motivo === 'indisponivel');
+      const destaque = m.motivo === 'indisponivel' || m.motivo === 'ocupado' || m.motivo === 'nao_perturbe';
+      if (this.call) this.encerrarLocal(m.texto || (m.motivo === 'ocupado' ? 'Linha ocupada' : 'Chamada encerrada'), destaque);
+      if (m.motivo === 'ocupado') this.tocarOcupado();
     }
     encerrarLocal(texto, destacar) {
       const id = this.call && this.call.id;
@@ -289,7 +291,7 @@
       if (rotulo) $('#chamada-desligar span', t).textContent = rotulo; else $('#chamada-desligar span', t).textContent = 'Desligar';
       $('#chamada-mudo span', t).textContent = this.muted ? 'Ativar mic' : 'Mudo';
     }
-    esconder() { this.tela.hidden = true; }
+    esconder() { this.pararToque(); this.tela.hidden = true; }
     aviso(texto) { this.onEvent('toast', { texto }); }
 
     // ------------------------------------------------------------ toque e notificação
@@ -315,6 +317,11 @@
       this.pararToque();
       const toca = () => this.bipe([425], 1.0, 0.08);
       toca(); this.ringTimer = setInterval(toca, 3000); window.__tocando = 'saida';
+    }
+    tocarOcupado() { // tom de ocupado: bipes curtos 480 Hz
+      this.pararToque();
+      const toca = () => this.bipe([480], 0.4, 0.18);
+      toca(); this.ringTimer = setInterval(toca, 800); window.__tocando = 'ocupado';
     }
     pararToque() { clearInterval(this.ringTimer); this.ringTimer = null; window.__tocando = null; if (navigator.vibrate) navigator.vibrate(0); }
 

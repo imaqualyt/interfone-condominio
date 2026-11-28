@@ -32,6 +32,23 @@ function exigirSenhaPortaria(req, res) {
   return false;
 }
 
+// Painel da portaria: a senha NÃO é mais exigida para entrar (WS/API).
+// Apps antigos ainda podem mandar a senha. Alterar o telefone da portaria
+// (POST /api/portaria/telefone) e a limpeza de teste continuam exigindo PORTARIA_SENHA.
+function ehPainelPortaria(req) {
+  if (senhaPortariaOk(senhaDaReq(req))) return true;
+  const h = req.headers && (req.headers['x-portaria'] || req.headers['x-portaria-painel']);
+  if (h != null && String(h).trim() !== '' && String(h).trim() !== '0') return true;
+  if (req.body && (req.body.kind === 'portaria' || req.body.painel === 'portaria')) return true;
+  if (req.query && (req.query.kind === 'portaria' || req.query.painel === 'portaria')) return true;
+  return false;
+}
+function exigirPainelPortaria(req, res) {
+  if (ehPainelPortaria(req)) return true;
+  res.status(401).json({ erro: 'Não autorizado.' });
+  return false;
+}
+
 function turnRestCredencial(secret, ttlSeg = 3600) {
   const username = String(Math.floor(Date.now() / 1000) + ttlSeg);
   const credential = crypto.createHmac('sha1', secret).update(username).digest('base64');
@@ -201,7 +218,7 @@ app.get('/api/contatos', (req, res) => {
 app.get('/api/historico', (req, res) => {
   // Sem apto: histórico completo, só da portaria — exige senha.
   // Com apto: o morador vê as ligações do próprio apartamento, sem senha.
-  if (!req.query.apto && !exigirSenhaPortaria(req, res)) return;
+  if (!req.query.apto && !exigirPainelPortaria(req, res)) return;
   let h = db.historico;
   if (req.query.apto) h = h.filter(x => x.de.apto === req.query.apto || x.para.apto === req.query.apto);
   res.json(h.slice(-50).reverse().map(sanitizarHistoricoItem));
@@ -223,7 +240,7 @@ app.get('/api/config', (req, res) => res.json({
 }));
 
 const ctxMensagens = {
-  db, exigirSenhaPortaria, senhaPortariaOk, senhaDaReq,
+  db, exigirSenhaPortaria, exigirPainelPortaria, ehPainelPortaria, senhaPortariaOk, senhaDaReq,
   normalizarUnidade, aptoExiste, enviar, conexoes, socketsPortaria
 };
 anexarMensagens(app, ctxMensagens);
@@ -273,6 +290,38 @@ app.use(express.static(path.join(__dirname, 'public'), {
 }));
 
 // ---------------------------------------------------------------- roteamento de chamadas
+function socketsDaPessoa(kind, userId) {
+  if (kind === 'portaria') return socketsPortaria();
+  return userId ? socketsDoUsuario(userId) : [];
+}
+function marcarOcupado(kind, userId, callId) {
+  socketsDaPessoa(kind, userId).forEach(w => { w.callId = callId; });
+}
+function limparOcupado(kind, userId, callId) {
+  socketsDaPessoa(kind, userId).forEach(w => { if (w.callId === callId) w.callId = null; });
+}
+
+// Ocupado é por PESSOA em chamada ativa (ou já tocando), não por socket.
+// O serviço em segundo plano (1.0.9+) mantém um WebSocket extra sem callId;
+// se olhássemos só o socket "livre", a ligação tocaria de novo no ocupado.
+function pessoaEmChamada(perna, chamadaAtual) {
+  for (const c of chamadas.values()) {
+    if (c === chamadaAtual || c.estado === 'fim') continue;
+    if (perna.portaria) {
+      if (c.chamador.tipo === 'portaria') return true;
+      if (c.alvo.tipo === 'portaria') return true;
+    } else if (perna.userId) {
+      if (c.chamador.userId === perna.userId) return true;
+      if (c.estado === 'ativa' && c.calleeWs && c.calleeWs.userId === perna.userId) return true;
+      if (c.estado === 'tocando') {
+        const p = c.pernas[c.idx];
+        if (p && !p.portaria && p.userId === perna.userId) return true;
+      }
+    }
+  }
+  return false;
+}
+
 function montarPernas(alvo, chamador) {
   if (alvo.tipo === 'portaria') return [{ portaria: true, nome: 'Portaria', papel: 'porteiro', rotulo: 'Portaria' }];
   return db.usuarios
@@ -305,7 +354,7 @@ function iniciarChamada(ws, msg) {
     bloqueadosNaoPerturbe: bloqueados
   };
   chamadas.set(c.id, c);
-  ws.callId = c.id;
+  marcarOcupado(ws.kind, ws.userId, c.id);
   enviar(ws, { type: 'call:started', callId: c.id, timeoutSeg });
   if (candidatos.length && !pernas.length) return finalizar(c, 'nao_perturbe');
   proximaPerna(c);
@@ -337,15 +386,25 @@ function proximaPerna(c) {
   if (c.estado !== 'tocando') return;
   c.idx++;
   if (c.idx >= c.pernas.length) {
-    const motivo = c.pernas.length === 0 ? 'sem_cadastro' : 'ninguem_disponivel';
-    console.log('[chamada] ' + c.id + ' indisponivel (' + motivo + ') alvo=' + (c.alvo.apto || c.alvo.tipo));
-    return finalizar(c, 'indisponivel');
+    const tent = c.tentativas || [];
+    const soOcupado = tent.length > 0
+      && tent.some(t => t.resultado === 'ocupado')
+      && tent.every(t => t.resultado === 'ocupado' || t.resultado === 'offline');
+    const motivo = soOcupado ? 'ocupado' : (c.pernas.length === 0 ? 'sem_cadastro' : 'ninguem_disponivel');
+    console.log('[chamada] ' + c.id + ' ' + motivo + ' alvo=' + (c.alvo.apto || c.alvo.tipo));
+    return finalizar(c, soOcupado ? 'ocupado' : 'indisponivel');
   }
   const perna = c.pernas[c.idx];
   const todos = perna.portaria ? socketsPortaria() : socketsDoUsuario(perna.userId);
   const livres = todos.filter(w => !w.callId && w !== c.ws);
   const tentativa = { papel: perna.papel, nome: perna.nome, resultado: null };
   c.tentativas.push(tentativa);
+  if (pessoaEmChamada(perna, c)) {
+    tentativa.resultado = 'ocupado';
+    const fimFila = c.idx + 1 >= c.pernas.length;
+    enviar(c.ws, { type: 'call:status', texto: 'Linha ocupada' + (fimFila ? '' : '. Tentando o próximo…'), tentativa: c.idx + 1, total: c.pernas.length, ocupado: true });
+    return proximaPerna(c);
+  }
   if (!livres.length) {
     if (!todos.length && !c.rechecagem) {
       c.rechecagem = true;
@@ -355,13 +414,11 @@ function proximaPerna(c) {
       c.timer = setTimeout(() => proximaPerna(c), 2500);
       return;
     }
-    tentativa.resultado = todos.length ? 'ocupado' : 'offline';
+    tentativa.resultado = 'offline';
     const fimFila = c.idx + 1 >= c.pernas.length;
-    const dica = tentativa.resultado === 'offline'
-      ? (perna.portaria
-          ? 'Portaria está offline. Abra o app ou o painel da portaria e deixe a notificação “Interfone conectado” visível.'
-          : `${perna.rotulo} está offline (app fechado ou sem conexão).`)
-      : `${perna.rotulo}: ocupado.`;
+    const dica = perna.portaria
+      ? 'Portaria está offline. Abra o app ou o painel da portaria e deixe a notificação “Interfone conectado” visível.'
+      : `${perna.rotulo} está offline (app fechado ou sem conexão).`;
     enviar(c.ws, { type: 'call:status', texto: dica + (fimFila ? '' : ' Tentando o próximo número…'), tentativa: c.idx + 1, total: c.pernas.length });
     return proximaPerna(c);
   }
@@ -389,7 +446,7 @@ function atender(ws, msg) {
   c.atendidaEm = Date.now();
   c.pendentes.forEach(w => { if (w !== ws) enviar(w, { type: 'call:cancel', callId: c.id, motivo: 'atendida_em_outro' }); });
   c.pendentes.clear();
-  ws.callId = c.id;
+  marcarOcupado(ws.kind, ws.userId, c.id);
   const por = { nome: ws.kind === 'portaria' ? (ws.nome || 'Portaria') : ws.usuario.nome, papel: perna.papel };
   c.atendidaPor = por;
   enviar(c.ws, { type: 'call:answered', callId: c.id, por });
@@ -432,7 +489,9 @@ function finalizar(c, resultado, quem) {
   const duracaoSeg = eraAtiva ? Math.round((Date.now() - c.atendidaEm) / 1000) : 0;
   const tent = c.tentativas || [];
   const tocou = tent.some(x => x.resultado === 'sem_resposta' || x.resultado === 'recusada' || x.resultado === 'ocupado');
-  const texto = resultado === 'nao_perturbe'
+  const texto = resultado === 'ocupado'
+    ? 'Linha ocupada'
+    : resultado === 'nao_perturbe'
     ? mensagemNaoPerturbe(c.bloqueadosNaoPerturbe)
     : resultado === 'indisponivel'
     ? (c.alvo.tipo === 'portaria'
@@ -460,6 +519,8 @@ function finalizar(c, resultado, quem) {
   db.historico.push(entrada);
   if (db.historico.length > 500) db.historico.shift();
   salvar();
+  limparOcupado(c.chamador.tipo, c.chamador.userId, c.id);
+  if (c.calleeWs) limparOcupado(c.calleeWs.kind, c.calleeWs.userId, c.id);
   [c.ws, c.calleeWs].forEach(w => {
     if (!w) return;
     w.callId = null;
@@ -500,7 +561,8 @@ wss.on('connection', ws => {
     let msg; try { msg = JSON.parse(raw); } catch { return; }
     if (msg.type === 'hello') {
       if (msg.kind === 'portaria') {
-        if (!senhaPortariaOk(msg.senha)) {
+        // Senha opcional: apps antigos ainda enviam. Sem senha, o painel abre normalmente.
+        if (msg.senha != null && String(msg.senha).trim() !== '' && !senhaPortariaOk(msg.senha)) {
           return enviar(ws, { type: 'erro', codigo: 'senha_invalida', texto: 'Senha incorreta' });
         }
         ws.kind = 'portaria'; ws.nome = String(msg.nome || 'Portaria').slice(0, 40);

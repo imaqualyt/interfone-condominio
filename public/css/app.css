@@ -33,7 +33,7 @@ button:disabled { opacity:.45; cursor:not-allowed; }
 .hist-item { border-top:1px solid var(--borda); padding:9px 0; font-size:.9rem; }
 .hist-item:first-child { border-top:0; }
 .tag { display:inline-block; font-size:.72rem; font-weight:700; padding:2px 8px; border-radius:99px; margin-right:4px; }
-.tag.atendida { background:#dcfce7; color:#14532d; } .tag.indisponivel { background:#fee2e2; color:#7f1d1d; } .tag.cancelada { background:#e5e7eb; color:#374151; } .tag.fallback { background:#fef3c7; color:#78350f; }
+.tag.atendida { background:#dcfce7; color:#14532d; } .tag.indisponivel { background:#fee2e2; color:#7f1d1d; } .tag.ocupado { background:#ffedd5; color:#9a3412; } .tag.cancelada { background:#e5e7eb; color:#374151; } .tag.fallback { background:#fef3c7; color:#78350f; }
 .tent { color:var(--suave); font-size:.8rem; margin-top:3px; }
 .aviso { background:#ecfeff; border:1px solid #a5f3fc; border-radius:10px; padding:8px 10px; margin:6px 0; font-size:.9rem; }
 .aviso small { color:var(--suave); display:block; }

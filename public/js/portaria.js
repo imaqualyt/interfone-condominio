@@ -2,7 +2,7 @@
   const $ = s => document.querySelector(s);
   const ROTULO = { morador: 'Morador', proprietario: 'Proprietário' };
   const params = new URLSearchParams(location.search);
-  let app = null, contatos = null, nome = 'Portaria', senha = '';
+  let app = null, contatos = null, nome = 'Portaria', senhaAlteracao = '';
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const temBlocos = c => !!(c && Array.isArray(c.blocos) && c.blocos.some(Boolean));
@@ -12,10 +12,12 @@
   function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, 3500); }
 
   function headersPortaria(extra) {
-    return Object.assign({ 'X-Portaria-Senha': senha }, extra || {});
+    const h = Object.assign({ 'X-Portaria': '1' }, extra || {});
+    if (senhaAlteracao) h['X-Portaria-Senha'] = senhaAlteracao;
+    return h;
   }
   function abrirPainel() {
-    sessionStorage.setItem('interfone.porteiro', JSON.stringify({ nome, senha }));
+    sessionStorage.setItem('interfone.porteiro', JSON.stringify({ nome }));
     $('#tela-entrada').hidden = true; $('#tela-painel').hidden = false;
     $('#subtitulo').textContent = 'Logado como ' + nome;
     document.title = 'Interfone Higino — Portaria (' + nome + ')';
@@ -28,21 +30,19 @@
     const btn = $('#p-entrar'); if (btn) { btn.disabled = false; btn.textContent = 'Abrir painel e receber chamadas'; }
   }
   function entrar() {
-    nome = ($('#p-nome').value || 'Portaria').trim();
-    senha = ($('#p-senha') && $('#p-senha').value || '').trim();
+    nome = ($('#p-nome').value || 'Portaria').trim() || 'Portaria';
     mostrarErroEntrada('');
-    if (!senha) { mostrarErroEntrada('Informe a senha.'); return; }
     const btn = $('#p-entrar'); if (btn) { btn.disabled = true; btn.textContent = 'Entrando…'; }
     if (app) { app.parar(); app = null; }
     app = new Interfone({
       kind: 'portaria',
-      hello: () => ({ kind: 'portaria', nome, senha }),
+      hello: () => ({ kind: 'portaria', nome }),
       onEvent: (tipo, d) => {
         if (tipo === 'conexao') {
           const p = $('#pill-conexao'); p.hidden = false; p.textContent = d ? 'online' : 'offline'; p.className = 'pill ' + (d ? 'on' : 'off');
           if (d) {
             abrirPainel();
-            if (window.InterfoneChat) InterfoneChat.iniciar({ papel: 'portaria', senha });
+            if (window.InterfoneChat) InterfoneChat.iniciar({ papel: 'portaria' });
           }
         }
         else if (tipo === 'erro' && d.codigo === 'senha_invalida') { mostrarErroEntrada('Senha incorreta'); }
@@ -60,8 +60,7 @@
     app.conectar();
   }
   $('#p-entrar').onclick = entrar;
-  $('#p-nome').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ($('#p-senha') || $('#p-entrar')).focus(); } });
-  if ($('#p-senha')) $('#p-senha').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); entrar(); } });
+  $('#p-nome').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); entrar(); } });
 
   async function carregarContatos() {
     try { contatos = await (await fetch('/api/contatos')).json(); localStorage.setItem('interfone.contatos', JSON.stringify(contatos)); }
@@ -106,7 +105,7 @@
   $('#busca').oninput = desenharAptos;
   $('#lista-aptos').onclick = e => { const b = e.target.closest('.ligar-apto'); if (b) app.ligar({ tipo: 'apto', apto: b.dataset.apto }, U.rotuloUnidade(b.dataset.apto)); };
 
-  const RES = { atendida: 'Atendida', indisponivel: 'Indisponível', cancelada: 'Não atendida', nao_perturbe: 'Não perturbe' };
+  const RES = { atendida: 'Atendida', indisponivel: 'Indisponível', ocupado: 'Ocupado', cancelada: 'Não atendida', nao_perturbe: 'Não perturbe' };
   const TENT = { atendida: 'atendeu', recusada: 'recusou', sem_resposta: 'não atendeu', offline: 'fora do ar', ocupado: 'ocupado', cancelada: 'cancelada' };
   async function carregarHistorico() {
     try {
@@ -136,28 +135,83 @@
   });
 
   let telPortariaSujo = false;
+  function textoTelAtual(fmt) {
+    return fmt ? ('Número atual: ' + fmt) : 'Nenhum número cadastrado ainda.';
+  }
   function preencherTelPortaria(d, forcar) {
     if (!d) return;
     const fmt = d.portariaTelefone || (window.formatarTelefoneBR ? formatarTelefoneBR(d.portariaTelefoneDigitos) : '') || '';
     const atual = $('#tel-portaria-atual');
-    if (atual) atual.textContent = fmt ? ('Número atual: ' + fmt) : 'Nenhum número cadastrado ainda.';
+    if (atual) atual.textContent = textoTelAtual(fmt);
+    const edAtual = $('#tel-portaria-editor-atual');
+    if (edAtual) edAtual.textContent = textoTelAtual(fmt);
     const input = $('#tel-portaria');
     if (input && (forcar || !telPortariaSujo)) input.value = fmt;
   }
+  function fecharEditorTel(manterOk) {
+    senhaAlteracao = '';
+    telPortariaSujo = false;
+    const pedir = $('#tel-portaria-pedir-editar'); if (pedir) pedir.hidden = false;
+    const box = $('#tel-portaria-senha-box'); if (box) box.hidden = true;
+    const ed = $('#tel-portaria-editor'); if (ed) ed.hidden = true;
+    const inp = $('#tel-portaria'); if (inp) { inp.hidden = true; inp.disabled = true; }
+    const lab = $('#tel-portaria-label'); if (lab) lab.hidden = true;
+    const salv = $('#tel-portaria-salvar'); if (salv) salv.hidden = true;
+    const lib = $('#tel-portaria-liberar'); if (lib) lib.hidden = false;
+    const se = $('#tel-portaria-senha-erro'); if (se) se.textContent = '';
+    const er = $('#tel-portaria-erro'); if (er) er.textContent = '';
+    if (!manterOk) { const ok = $('#tel-portaria-ok'); if (ok) ok.hidden = true; }
+  }
   const inputTel = $('#tel-portaria');
   if (inputTel) inputTel.addEventListener('input', () => { telPortariaSujo = true; $('#tel-portaria-ok').hidden = true; $('#tel-portaria-erro').textContent = ''; });
+  const pedirEditar = $('#tel-portaria-pedir-editar');
+  if (pedirEditar) pedirEditar.onclick = () => {
+    $('#tel-portaria-ok').hidden = true;
+    $('#tel-portaria-erro').textContent = '';
+    pedirEditar.hidden = true;
+    $('#tel-portaria-senha-box').hidden = false;
+    $('#tel-portaria-senha').value = '';
+    $('#tel-portaria-senha-erro').textContent = '';
+    $('#tel-portaria-senha').focus();
+  };
+  const confSenha = $('#tel-portaria-confirmar-senha');
+  if (confSenha) confSenha.onclick = () => {
+    const snh = ($('#tel-portaria-senha').value || '').trim();
+    if (!snh) { $('#tel-portaria-senha-erro').textContent = 'Informe a senha.'; return; }
+    senhaAlteracao = snh;
+    $('#tel-portaria-senha-box').hidden = true;
+    $('#tel-portaria-editor').hidden = false;
+    $('#tel-portaria-editor-atual').textContent = $('#tel-portaria-atual').textContent;
+    $('#tel-portaria-liberar').hidden = false;
+    $('#tel-portaria').hidden = true;
+    $('#tel-portaria').disabled = true;
+    $('#tel-portaria-label').hidden = true;
+    $('#tel-portaria-salvar').hidden = true;
+  };
+  if ($('#tel-portaria-senha')) $('#tel-portaria-senha').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (confSenha) confSenha.click(); } });
+  const liberar = $('#tel-portaria-liberar');
+  if (liberar) liberar.onclick = () => {
+    liberar.hidden = true;
+    $('#tel-portaria-label').hidden = false;
+    const inp = $('#tel-portaria');
+    inp.hidden = false; inp.disabled = false;
+    $('#tel-portaria-salvar').hidden = false;
+    inp.focus();
+  };
   $('#tel-portaria-salvar').onclick = async () => {
     const erro = $('#tel-portaria-erro'); const ok = $('#tel-portaria-ok');
     erro.textContent = ''; ok.hidden = true;
+    if (!senhaAlteracao) { erro.textContent = 'Informe a senha para alterar o número.'; return; }
     const bruto = $('#tel-portaria').value;
     const d = window.soDigitosTel ? soDigitosTel(bruto) : String(bruto || '').replace(/\D/g, '');
     if (d && (d.length < 10 || d.length > 13)) { erro.textContent = 'Telefone inválido (use DDD + número).'; return; }
     try {
-      const r = await fetch('/api/portaria/telefone', { method: 'POST', headers: headersPortaria({ 'Content-Type': 'application/json' }), body: JSON.stringify({ telefone: d, senha }) });
+      const r = await fetch('/api/portaria/telefone', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Portaria-Senha': senhaAlteracao }, body: JSON.stringify({ telefone: d, senha: senhaAlteracao }) });
       const j = await r.json();
       if (!r.ok) { erro.textContent = j.erro || (r.status === 401 ? 'Senha incorreta' : 'Não foi possível salvar.'); return; }
       telPortariaSujo = false;
       preencherTelPortaria(j, true);
+      fecharEditorTel(true);
       ok.hidden = false;
       toast('Telefone da portaria salvo.');
     } catch (e) { erro.textContent = 'Sem conexão com o servidor.'; }
@@ -169,10 +223,10 @@
       const o = JSON.parse(salvo);
       if (o && typeof o === 'object') {
         if (o.nome) $('#p-nome').value = o.nome;
-        if (o.senha && $('#p-senha')) $('#p-senha').value = o.senha;
-        if (o.senha) entrar();
+        entrar();
       } else {
         $('#p-nome').value = salvo; // formato antigo: só o nome
+        entrar();
       }
     } catch { $('#p-nome').value = salvo; }
   } else if (params.get('nome')) {

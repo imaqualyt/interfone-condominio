@@ -239,7 +239,7 @@
   }
   $('#aviso-enviar').onclick = () => { const t = $('#aviso-texto').value.trim(); if (!t) return; app.enviar({ type: 'aviso', texto: t }); $('#aviso-texto').value = ''; toast(usuario.bloco ? 'Aviso enviado ao bloco.' : 'Aviso enviado ao condomínio.'); };
 
-  const RES = { atendida: 'Atendida', indisponivel: 'Indisponível', cancelada: 'Não atendida', nao_perturbe: 'Não perturbe' };
+  const RES = { atendida: 'Atendida', indisponivel: 'Indisponível', ocupado: 'Ocupado', cancelada: 'Não atendida', nao_perturbe: 'Não perturbe' };
   async function carregarHistorico() {
     try {
       const l = await (await fetch('/api/historico?apto=' + usuario.apto)).json();

@@ -350,6 +350,46 @@ async function testeTurnPuppeteer(iceServers) {
     await http('/api/nao-perturbe', { method: 'POST', userId: r1.json.usuario.id, body: { ativo: false, userId: r1.json.usuario.id } });
     await http('/api/nao-perturbe', { method: 'POST', userId: rProp.json.usuario.id, body: { ativo: false, userId: rProp.json.usuario.id } });
 
+    // ---- acesso da portaria sem senha e linha ocupada ----
+    console.log('\nAcesso da portaria sem senha');
+    const portSem = new Cliente({ kind: 'portaria', nome: 'Teste Portaria Sem Senha' }, 'portaria-sem-senha');
+    clientes.push(portSem);
+    await portSem.conectar();
+    check(true, 'F) hello:ok da portaria SEM senha');
+    const histPainel = await http('/api/historico', { headers: { 'X-Portaria': '1' } });
+    check(histPainel.status === 200 && Array.isArray(histPainel.json), 'F) GET /api/historico com X-Portaria: 1 (sem senha)');
+    const telPortAntes = (await http('/api/contatos')).json;
+    const telAtual = telPortAntes.portariaTelefone || telPortAntes.portariaTelefoneDigitos || '';
+    console.log('  telefone da portaria atualmente salvo:', telAtual || '(vazio)');
+    const telSem = await http('/api/portaria/telefone', { method: 'POST', headers: { 'X-Portaria': '1' }, body: { telefone: '21999999999' } });
+    check(telSem.status === 401, 'F) POST /api/portaria/telefone sem senha é recusado (401)');
+    const telDepois = (await http('/api/contatos')).json;
+    const telDepoisFmt = telDepois.portariaTelefone || telDepois.portariaTelefoneDigitos || '';
+    check(telDepoisFmt === telAtual, 'F) telefone da portaria NÃO foi alterado no teste');
+
+    console.log('\nG) Linha ocupada (por pessoa, não por socket)');
+    morador116.autoAtender = true;
+    morador116.limparMsgs();
+    portaria.limparMsgs();
+    portaria.enviar({ type: 'call:start', alvo: { tipo: 'apto', apto: '116' }, timeout: 20 });
+    const startedBusy = await portaria.esperar('call:started');
+    await portaria.esperar('call:answered');
+    check(!!startedBusy.callId, 'G) 116 atendeu a portaria e permanece em chamada');
+    const fundo116 = new Cliente({ kind: 'morador', userId: r2.json.usuario.id }, 'morador-116-fundo');
+    clientes.push(fundo116);
+    await fundo116.conectar();
+    check(true, 'G) segundo socket do 116 (simula serviço em fundo) conectou');
+    const antesFundo = fundo116.msgs.length;
+    morador601.limparMsgs();
+    morador601.enviar({ type: 'call:start', alvo: { tipo: 'apto', apto: '116' }, timeout: 8 });
+    const endedBusy = await morador601.esperar('call:ended');
+    check(endedBusy && endedBusy.motivo === 'ocupado', 'G) segundo chamador recebe call:ended motivo=ocupado');
+    check(endedBusy && /ocupada/i.test(endedBusy.texto || ''), 'G) texto ao chamador é "Linha ocupada"');
+    check(!fundo116.msgs.slice(antesFundo).find(m => m.type === 'call:incoming'), 'G) socket extra do ocupado NÃO recebe a chamada');
+    portaria.enviar({ type: 'call:hangup', callId: startedBusy.callId });
+    await sleep(400);
+    morador116.autoAtender = false;
+
     turnResult = await testeTurnPuppeteer(portaria.iceServers.length ? portaria.iceServers : cfg.iceServers);
   } catch (e) {
     falhas++;

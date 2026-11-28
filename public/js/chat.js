@@ -6,6 +6,7 @@
   function headersAuth(extra) {
     const h = Object.assign({}, extra || {});
     if (window.__chatSenha) h['X-Portaria-Senha'] = window.__chatSenha;
+    if (window.__chatPortaria) h['X-Portaria'] = '1';
     if (window.__chatUserId) h['X-User-Id'] = window.__chatUserId;
     return h;
   }
@@ -72,6 +73,7 @@
       this.papel = papel;
       this.apto = apto || null;
       window.__chatSenha = senha || '';
+      window.__chatPortaria = papel === 'portaria';
       window.__chatUserId = userId || '';
       this.montarRaiz();
       if (papel === 'portaria') this.carregarConversas();

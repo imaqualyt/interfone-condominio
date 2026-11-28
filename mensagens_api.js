@@ -20,7 +20,7 @@ function mimeEfetivo(mime, nome) {
   return MIME_POR_EXT[ext] || m || 'application/octet-stream';
 }
 
-function autenticar(req, res, { apto, db, senhaPortariaOk, senhaDaReq, normalizarUnidade }) {
+function autenticar(req, res, { apto, db, senhaPortariaOk, senhaDaReq, normalizarUnidade, ehPainelPortaria }) {
   const unidade = apto ? normalizarUnidade(apto) : '';
   const senha = senhaDaReq(req);
   if (senha) {
@@ -29,6 +29,9 @@ function autenticar(req, res, { apto, db, senhaPortariaOk, senhaDaReq, normaliza
     }
     res.status(401).json({ erro: 'Senha incorreta' });
     return null;
+  }
+  if (typeof ehPainelPortaria === 'function' && ehPainelPortaria(req)) {
+    return { tipo: 'portaria', nome: 'Portaria', userId: null, apto: unidade };
   }
   const id = (req.headers['x-user-id'] || (req.body && req.body.userId) || req.query.userId || '').toString();
   const u = db.usuarios.find(x => x.id === id);
@@ -45,7 +48,7 @@ function autenticar(req, res, { apto, db, senhaPortariaOk, senhaDaReq, normaliza
 
 module.exports = function anexarMensagens(app, ctx) {
   const {
-    db, exigirSenhaPortaria, senhaPortariaOk, senhaDaReq,
+    db, exigirSenhaPortaria, exigirPainelPortaria, ehPainelPortaria, senhaPortariaOk, senhaDaReq,
     normalizarUnidade, aptoExiste, enviar, conexoes, socketsPortaria
   } = ctx;
 
@@ -86,10 +89,10 @@ module.exports = function anexarMensagens(app, ctx) {
   ctx.difundirNaoLidas = difundirNaoLidas;
 
   const autenticarReq = (req, res, apto) =>
-    autenticar(req, res, { apto, db, senhaPortariaOk, senhaDaReq, normalizarUnidade });
+    autenticar(req, res, { apto, db, senhaPortariaOk, senhaDaReq, normalizarUnidade, ehPainelPortaria });
 
   app.get('/api/mensagens/conversas', async (req, res) => {
-    if (!exigirSenhaPortaria(req, res)) return;
+    if (exigirPainelPortaria) { if (!exigirPainelPortaria(req, res)) return; } else if (!exigirSenhaPortaria(req, res)) return;
     try {
       res.json({ conversas: await persist.conversas() });
     } catch (e) {
@@ -100,7 +103,7 @@ module.exports = function anexarMensagens(app, ctx) {
 
   app.get('/api/mensagens/nao-lidas', async (req, res) => {
     try {
-      if (senhaPortariaOk(senhaDaReq(req))) {
+      if (senhaPortariaOk(senhaDaReq(req)) || (typeof ehPainelPortaria === 'function' && ehPainelPortaria(req))) {
         return res.json(await persist.naoLidas({ quem: 'portaria' }));
       }
       const quem = autenticarReq(req, res, req.query.apto);

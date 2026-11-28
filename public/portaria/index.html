@@ -25,21 +25,30 @@
   <section id="tela-entrada" class="card">
     <h2>Entrar no painel</h2>
     <label for="p-nome">Seu nome</label><input id="p-nome" value="Portaria" maxlength="40">
-    <label for="p-senha">Senha</label>
-    <input id="p-senha" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="20" placeholder="Senha da portaria">
     <button id="p-entrar" type="button" style="width:100%;margin-top:10px">Abrir painel e receber chamadas</button>
     <p id="p-erro" class="erro"></p>
-    <p class="dica">A senha é conferida no servidor. Pode abrir o painel em mais de uma aba/dispositivo: a chamada toca em todos e quem atender primeiro fica com ela.</p>
+    <p class="dica">Não é preciso senha para abrir o painel e atender chamadas. A senha só é pedida para alterar o telefone da portaria. Pode abrir em mais de uma aba/dispositivo: a chamada toca em todos e quem atender primeiro fica com ela.</p>
   </section>
 
   <section id="tela-painel" hidden>
     <div class="card" id="card-tel-portaria">
       <h2>Telefone da portaria</h2>
-      <p class="dica">Os moradores veem este número e podem ligar pela linha do celular. Pode deixar em branco. O número que você salvar aqui vale até o servidor reiniciar; depois volta o padrão, se houver.</p>
+      <p class="dica">Os moradores veem este número e podem ligar pela linha do celular. Pode deixar em branco. Para alterar o número é preciso informar a senha da portaria.</p>
       <div id="tel-portaria-atual" class="dica" style="margin:6px 0 4px"></div>
-      <label for="tel-portaria">Telefone da portaria (com DDD)</label>
-      <input id="tel-portaria" inputmode="tel" autocomplete="tel" placeholder="Ex.: 21 99403-6578" maxlength="20">
-      <button id="tel-portaria-salvar" type="button" style="width:100%;margin-top:8px">Salvar</button>
+      <button id="tel-portaria-pedir-editar" type="button" style="width:100%;margin-top:8px">Editar número</button>
+      <div id="tel-portaria-senha-box" hidden>
+        <label for="tel-portaria-senha">Senha para alterar o número</label>
+        <input id="tel-portaria-senha" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="20" placeholder="Senha da portaria">
+        <button id="tel-portaria-confirmar-senha" type="button" style="width:100%;margin-top:8px">Continuar</button>
+        <p id="tel-portaria-senha-erro" class="erro"></p>
+      </div>
+      <div id="tel-portaria-editor" hidden>
+        <p class="dica" id="tel-portaria-editor-atual"></p>
+        <button id="tel-portaria-liberar" type="button" style="width:100%;margin-top:8px">Editar</button>
+        <label for="tel-portaria" id="tel-portaria-label" hidden>Novo telefone (com DDD)</label>
+        <input id="tel-portaria" inputmode="tel" autocomplete="tel" placeholder="Ex.: 21 99403-6578" maxlength="20" hidden disabled>
+        <button id="tel-portaria-salvar" type="button" style="width:100%;margin-top:8px" hidden>Salvar</button>
+      </div>
       <p id="tel-portaria-ok" class="ok-msg" hidden>Número salvo. Os moradores já veem a alteração.</p>
       <p id="tel-portaria-erro" class="erro"></p>
     </div>
