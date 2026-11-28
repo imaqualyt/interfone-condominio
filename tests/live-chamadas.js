@@ -13,9 +13,10 @@ let ok = 0, falhas = 0;
 const check = (c, m) => { c ? ok++ : falhas++; console.log(c ? '  ✔' : '  ✘ FALHOU:', m); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-async function http(path, { method = 'GET', body, senha } = {}) {
-  const headers = { 'Content-Type': 'application/json' };
+async function http(path, { method = 'GET', body, senha, headers: extra, userId } = {}) {
+  const headers = { 'Content-Type': 'application/json', ...(extra || {}) };
   if (senha) headers['X-Portaria-Senha'] = senha;
+  if (userId) headers['X-User-Id'] = userId;
   const r = await fetch(BASE + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
   const text = await r.text();
   let json;
@@ -319,7 +320,7 @@ async function testeTurnPuppeteer(iceServers) {
     clientes.push(prop601);
     await prop601.conectar();
 
-    const np1 = await http('/api/nao-perturbe', { method: 'POST', headers: { 'X-User-Id': r1.json.usuario.id }, body: { ativo: true } });
+    const np1 = await http('/api/nao-perturbe', { method: 'POST', userId: r1.json.usuario.id, body: { ativo: true, userId: r1.json.usuario.id } });
     check(np1.status === 200 && np1.json.naoPerturbe === true, 'Não perturbe ligado no morador 601');
 
     const antesMor = morador601.msgs.length, antesProp = prop601.msgs.length;
@@ -332,7 +333,7 @@ async function testeTurnPuppeteer(iceServers) {
     if (incProp) prop601.enviar({ type: 'call:decline', callId: incProp.callId });
     await sleep(500);
 
-    await http('/api/nao-perturbe', { method: 'POST', headers: { 'X-User-Id': rProp.json.usuario.id }, body: { ativo: true } });
+    await http('/api/nao-perturbe', { method: 'POST', userId: rProp.json.usuario.id, body: { ativo: true, userId: rProp.json.usuario.id } });
     const antesPort2 = portaria.msgs.length;
     const antesMor2 = morador601.msgs.length, antesProp2 = prop601.msgs.length;
     portaria.enviar({ type: 'call:start', alvo: { tipo: 'apto', apto: '601' }, timeout: 8 });
@@ -346,8 +347,8 @@ async function testeTurnPuppeteer(iceServers) {
     const vazouH = contemProibido(hist.json);
     check(vazouH.length === 0, 'histórico do apto 601 não vaza telefone de morador (vazou=' + JSON.stringify(vazouH) + ')');
 
-    await http('/api/nao-perturbe', { method: 'POST', headers: { 'X-User-Id': r1.json.usuario.id }, body: { ativo: false } });
-    await http('/api/nao-perturbe', { method: 'POST', headers: { 'X-User-Id': rProp.json.usuario.id }, body: { ativo: false } });
+    await http('/api/nao-perturbe', { method: 'POST', userId: r1.json.usuario.id, body: { ativo: false, userId: r1.json.usuario.id } });
+    await http('/api/nao-perturbe', { method: 'POST', userId: rProp.json.usuario.id, body: { ativo: false, userId: rProp.json.usuario.id } });
 
     turnResult = await testeTurnPuppeteer(portaria.iceServers.length ? portaria.iceServers : cfg.iceServers);
   } catch (e) {
