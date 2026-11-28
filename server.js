@@ -256,6 +256,28 @@ function iniciarChamada(ws, msg) {
   proximaPerna(c);
 }
 
+function msgIncoming(c, perna) {
+  return {
+    type: 'call:incoming', callId: c.id, timeoutSeg: c.timeoutSeg,
+    de: { nome: c.chamador.nome, apto: c.chamador.apto, tipo: c.chamador.tipo },
+    perna: { papel: perna.papel, indice: c.idx + 1, total: c.pernas.length }
+  };
+}
+
+// Aparelho que conecta DURANTE o toque (ex.: o app abriu pela notificação de chamada
+// que o serviço em segundo plano mostrou) também recebe a chamada em andamento.
+function reentregarChamadas(ws) {
+  chamadas.forEach(c => {
+    if (c.estado !== 'tocando' || !c.pendentes || c.pendentes.size === 0) return;
+    const perna = c.pernas[c.idx];
+    if (!perna || ws === c.ws || ws.callId || c.pendentes.has(ws)) return;
+    const alvo = perna.portaria ? ws.kind === 'portaria' : (ws.kind === 'morador' && ws.userId === perna.userId);
+    if (!alvo) return;
+    c.pendentes.add(ws);
+    enviar(ws, msgIncoming(c, perna));
+  });
+}
+
 function proximaPerna(c) {
   if (c.estado !== 'tocando') return;
   c.idx++;
@@ -290,11 +312,7 @@ function proximaPerna(c) {
   }
   c.rechecagem = false;
   c.pendentes = new Set(livres);
-  livres.forEach(w => enviar(w, {
-    type: 'call:incoming', callId: c.id, timeoutSeg: c.timeoutSeg,
-    de: { nome: c.chamador.nome, apto: c.chamador.apto, tipo: c.chamador.tipo },
-    perna: { papel: perna.papel, indice: c.idx + 1, total: c.pernas.length }
-  }));
+  livres.forEach(w => enviar(w, msgIncoming(c, perna)));
   enviar(c.ws, { type: 'call:status', texto: `Chamando ${perna.rotulo}…`, tentativa: c.idx + 1, total: c.pernas.length, tocando: true });
   c.timer = setTimeout(() => {
     tentativa.resultado = 'sem_resposta';
@@ -438,6 +456,7 @@ wss.on('connection', ws => {
       console.log('[ws] conectou ' + rotuloWs(ws));
       const payloadHello = { type: 'hello:ok', timeoutPadrao: TIMEOUT_PADRAO, iceServers: iceServers() };
       enviar(ws, payloadHello);
+      reentregarChamadas(ws);
       transmitirPresenca();
       if (ctxMensagens.naoLidasPara) {
         ctxMensagens.naoLidasPara(ws).then(n => {
