@@ -83,7 +83,7 @@
   function cardApto(a) {
     return `<div class="apto" data-apto="${esc(a.apto)}"><div class="apto-topo"><div><span class="apto-nome">${esc(U.rotuloUnidade(a.apto))}</span>${a.bloco ? ' <span class="apto-bloco">Bloco ' + esc(a.bloco) + '</span>' : ''}</div>
         <button class="ligar-apto precisa-rede" data-apto="${esc(a.apto)}" ${a.moradores.length ? '' : 'disabled'} type="button">📞 Chamar</button></div>
-        ${a.moradores.length ? a.moradores.map((m, i) => `<div class="pessoa"><span class="dot ${m.online ? 'on' : ''}"></span><div class="info">${i + 1}º · ${esc(m.nome)}<small>${ROTULO[m.papel]} · ${esc(m.telefone)} · ${m.online ? 'online' : 'offline'}</small></div></div>`).join('') : '<div class="pessoa"><div class="info"><small>Ninguém cadastrado</small></div></div>'}
+        ${a.moradores.length ? a.moradores.map((m, i) => `<div class="pessoa"><span class="dot ${m.online ? 'on' : ''}"></span><div class="info">${i + 1}º · ${esc(m.nome)}<small>${ROTULO[m.papel] || ''} · ${m.online ? 'online' : 'offline'}${m.naoPerturbe ? ' <span class="np-aviso">🌙 Não perturbe — não está atendendo</span>' : ''}</small></div></div>`).join('') : '<div class="pessoa"><div class="info"><small>Ninguém cadastrado</small></div></div>'}
       </div>`;
   }
   function desenharAptos() {
@@ -106,7 +106,7 @@
   $('#busca').oninput = desenharAptos;
   $('#lista-aptos').onclick = e => { const b = e.target.closest('.ligar-apto'); if (b) app.ligar({ tipo: 'apto', apto: b.dataset.apto }, U.rotuloUnidade(b.dataset.apto)); };
 
-  const RES = { atendida: 'Atendida', indisponivel: 'Indisponível', cancelada: 'Não atendida' };
+  const RES = { atendida: 'Atendida', indisponivel: 'Indisponível', cancelada: 'Não atendida', nao_perturbe: 'Não perturbe' };
   const TENT = { atendida: 'atendeu', recusada: 'recusou', sem_resposta: 'não atendeu', offline: 'fora do ar', ocupado: 'ocupado', cancelada: 'cancelada' };
   async function carregarHistorico() {
     try {
@@ -114,7 +114,7 @@
       $('#lista-historico').innerHTML = l.length ? l.map(h => `<div class="hist-item" data-resultado="${h.resultado}"><span class="tag ${h.resultado}">${RES[h.resultado]}</span>${h.fallback ? '<span class="tag fallback">usou 2º número</span>' : ''}
         <strong>${h.de.tipo === 'portaria' ? 'Portaria' : esc(h.de.nome) + ' (' + esc(U.rotuloUnidade(h.de.apto)) + ')'} → ${h.para.tipo === 'portaria' ? 'Portaria' : esc(U.rotuloUnidade(h.para.apto))}</strong>
         <div class="tent">${U.formatarDataHoraSP(h.em)}${h.atendidaPor ? ' · atendeu: ' + esc(h.atendidaPor.nome) + ' · ' + h.duracaoSeg + 's' : ''}</div>
-        <div class="tent">${h.tentativas.map((t, i) => `${i + 1}º ${esc(t.nome)}${t.telefone ? ' ' + esc(t.telefone) : ''}: ${TENT[t.resultado] || '—'}`).join(' → ') || 'sem destinatários'}</div></div>`).join('') : '<div class="vazio">Sem chamadas ainda.</div>';
+        <div class="tent">${h.tentativas.map((t, i) => `${i + 1}º ${esc(t.nome)}: ${TENT[t.resultado] || '—'}`).join(' → ') || 'sem destinatários'}</div></div>`).join('') : '<div class="vazio">Sem chamadas ainda.</div>';
     } catch {}
   }
 

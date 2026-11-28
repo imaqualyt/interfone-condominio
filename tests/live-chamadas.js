@@ -271,8 +271,8 @@ async function testeTurnPuppeteer(iceServers) {
 
 (async () => {
   const idsLimpeza = [];
-  const nomesLimpeza = ['Teste Chamada 601', 'Teste Chamada 116'];
-  const telsLimpeza = ['21988886001', '21988881116'];
+  const nomesLimpeza = ['Teste Chamada 601', 'Teste Chamada 116', 'Teste Chamada 601 Prop'];
+  const telsLimpeza = ['21988886001', '21988881116', '21988886002'];
   const clientes = [];
   let turnResult = null;
   try {
@@ -298,6 +298,56 @@ async function testeTurnPuppeteer(iceServers) {
     await cenarioSinalizacao('A) Portaria → morador 601', portaria, morador601, { tipo: 'apto', apto: '601' });
     await cenarioSinalizacao('B) Morador 601 → portaria', morador601, portaria, { tipo: 'portaria' });
     await cenarioSinalizacao('C) Morador 601 → morador 116 (apto a apto)', morador601, morador116, { tipo: 'apto', apto: '116' });
+
+    // ---- privacidade do telefone e Não perturbe ----
+    const tel601 = '21988886001', tel116 = '21988881116', tel601p = '21988886002';
+    const proibidos = [tel601, tel116, tel601p, '••••6001', '••••1116', '••••6002', '98888-6001', '98888-1116', '98888-6002'];
+    const contemProibido = obj => {
+      const t = JSON.stringify(obj);
+      return proibidos.filter(p => t.includes(p));
+    };
+    check(!!(r1.json.usuario && (r1.json.usuario.telefone || '').toString().replace(/\D/g, '').endsWith('6001')), 'resposta de cadastro devolve o próprio telefone (só para a pessoa)');
+    const contatos = await http('/api/contatos');
+    const vazou = contemProibido(contatos.json);
+    check(vazou.length === 0, 'GET /api/contatos não devolve telefone de morador (vazou=' + JSON.stringify(vazou) + ')');
+    check(!!(contatos.json.portariaTelefone || contatos.json.portariaTelefoneDigitos), 'telefone da portaria permanece no /api/contatos');
+
+    const rProp = await http('/api/registrar', { method: 'POST', body: { nome: 'Teste Chamada 601 Prop', apto: '601', telefone: tel601p, papel: 'proprietario' } });
+    check(!!rProp.json.usuario, 'cadastro do proprietário de teste no 601');
+    if (rProp.json.usuario) idsLimpeza.push(rProp.json.usuario.id);
+    const prop601 = new Cliente({ kind: 'morador', userId: rProp.json.usuario.id }, 'prop-601');
+    clientes.push(prop601);
+    await prop601.conectar();
+
+    const np1 = await http('/api/nao-perturbe', { method: 'POST', headers: { 'X-User-Id': r1.json.usuario.id }, body: { ativo: true } });
+    check(np1.status === 200 && np1.json.naoPerturbe === true, 'Não perturbe ligado no morador 601');
+
+    const antesMor = morador601.msgs.length, antesProp = prop601.msgs.length;
+    portaria.enviar({ type: 'call:start', alvo: { tipo: 'apto', apto: '601' }, timeout: 8 });
+    await sleep(1500);
+    const incMor = morador601.msgs.slice(antesMor).find(m => m.type === 'call:incoming');
+    const incProp = prop601.msgs.slice(antesProp).find(m => m.type === 'call:incoming');
+    check(!incMor, 'D) morador 601 em Não perturbe não recebe a chamada');
+    check(!!incProp, 'D) proprietário 601 (sem DND) recebe a chamada');
+    if (incProp) prop601.enviar({ type: 'call:decline', callId: incProp.callId });
+    await sleep(500);
+
+    await http('/api/nao-perturbe', { method: 'POST', headers: { 'X-User-Id': rProp.json.usuario.id }, body: { ativo: true } });
+    const antesPort2 = portaria.msgs.length;
+    const antesMor2 = morador601.msgs.length, antesProp2 = prop601.msgs.length;
+    portaria.enviar({ type: 'call:start', alvo: { tipo: 'apto', apto: '601' }, timeout: 8 });
+    await sleep(1500);
+    const ended = portaria.msgs.slice(antesPort2).find(m => m.type === 'call:ended');
+    check(ended && ended.motivo === 'nao_perturbe', 'E) apto inteiro em DND: call:ended motivo=nao_perturbe');
+    check(ended && /Não perturbe/i.test(ended.texto || ''), 'E) texto ao chamador menciona Não perturbe');
+    check(!morador601.msgs.slice(antesMor2).find(m => m.type === 'call:incoming') && !prop601.msgs.slice(antesProp2).find(m => m.type === 'call:incoming'), 'E) ninguém do apto é tocado');
+
+    const hist = await http('/api/historico?apto=601');
+    const vazouH = contemProibido(hist.json);
+    check(vazouH.length === 0, 'histórico do apto 601 não vaza telefone de morador (vazou=' + JSON.stringify(vazouH) + ')');
+
+    await http('/api/nao-perturbe', { method: 'POST', headers: { 'X-User-Id': r1.json.usuario.id }, body: { ativo: false } });
+    await http('/api/nao-perturbe', { method: 'POST', headers: { 'X-User-Id': rProp.json.usuario.id }, body: { ativo: false } });
 
     turnResult = await testeTurnPuppeteer(portaria.iceServers.length ? portaria.iceServers : cfg.iceServers);
   } catch (e) {

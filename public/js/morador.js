@@ -13,6 +13,77 @@
 
   function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, 3500); }
   const post = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(async r => { const j = await r.json(); if (!r.ok) throw new Error(j.erro || 'Erro'); return j; });
+  function headersMorador(extra) {
+    return Object.assign({ 'X-User-Id': (usuario && usuario.id) || '' }, extra || {});
+  }
+  function salvarUsuario() {
+    if (!usuario) return;
+    sessionStorage.setItem('interfone.usuario', JSON.stringify(usuario));
+    localStorage.setItem('interfone.ultimo', JSON.stringify(usuario));
+  }
+  function desenharNaoPerturbe() {
+    const on = !!(usuario && usuario.naoPerturbe);
+    const card = $('#card-nao-perturbe');
+    const faixa = $('#faixa-nao-perturbe');
+    if (faixa) faixa.hidden = !on;
+    if (card) {
+      card.classList.toggle('ativo', on);
+      const estado = $('#np-estado');
+      if (estado) estado.textContent = on ? 'ativado' : 'desligado';
+      const dica = $('#np-dica');
+      if (dica) dica.textContent = on
+        ? 'Não perturbe ativado — ligações não entram. Mensagens continuam chegando.'
+        : 'Quando ligado, você não recebe ligações. Mensagens continuam chegando.';
+    }
+    const tel = $('#meu-telefone');
+    if (tel) {
+      const n = usuario && usuario.telefone;
+      if (n && !String(n).includes('•')) {
+        tel.hidden = false;
+        tel.textContent = 'Seu telefone: ' + n + ' (só você vê este número).';
+      } else {
+        tel.hidden = true;
+      }
+    }
+  }
+  async function atualizarMe() {
+    if (!usuario || !usuario.id) return;
+    try {
+      const r = await fetch('/api/me', { headers: headersMorador() });
+      const j = await r.json();
+      if (r.ok && j.usuario) {
+        usuario = Object.assign({}, usuario, j.usuario);
+        salvarUsuario();
+        desenharNaoPerturbe();
+      }
+    } catch (e) {}
+  }
+  async function alternarNaoPerturbe() {
+    if (!usuario) return;
+    const anterior = !!usuario.naoPerturbe;
+    const proximo = !anterior;
+    usuario.naoPerturbe = proximo;
+    salvarUsuario();
+    desenharNaoPerturbe();
+    toast(proximo ? 'Não perturbe ativado' : 'Não perturbe desativado');
+    try {
+      const r = await fetch('/api/nao-perturbe', {
+        method: 'POST',
+        headers: headersMorador({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ ativo: proximo, userId: usuario.id })
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.erro || 'Erro');
+      if (j.usuario) usuario = Object.assign({}, usuario, j.usuario);
+      salvarUsuario();
+      desenharNaoPerturbe();
+    } catch (err) {
+      usuario.naoPerturbe = anterior;
+      salvarUsuario();
+      desenharNaoPerturbe();
+      toast('Não foi possível alterar Não perturbe. ' + err.message);
+    }
+  }
 
   // ---------- autenticação
   function preencherSelects() {
@@ -55,6 +126,8 @@
     $('#tela-auth').hidden = true; $('#tela-app').hidden = false;
     $('#titulo').firstChild.textContent = u.nome;
     $('#subtitulo').textContent = U.rotuloUnidade(u.apto) + (u.bloco ? ` · Bloco ${u.bloco}` : '') + ` · ${ROTULO[u.papel]}`;
+    desenharNaoPerturbe();
+    atualizarMe();
     if (u.bloco) {
       $('#nome-bloco').textContent = 'Bloco ' + u.bloco;
       $('#aviso-enviar').textContent = 'Enviar para todos do bloco';
@@ -84,6 +157,12 @@
           }
         }
         else if (tipo === 'toast') toast(d.texto);
+        else if (tipo === 'nao-perturbe') {
+          if (d.usuario) usuario = Object.assign({}, usuario, d.usuario);
+          else usuario.naoPerturbe = !!d.ativo;
+          salvarUsuario();
+          desenharNaoPerturbe();
+        }
         else if (tipo === 'contatos:update' || tipo === 'portaria:telefone') carregarContatos();
         else if (tipo === 'aviso') { carregarAvisos(); if (d.aviso.de.nome !== usuario.nome) { toast('📢 ' + d.aviso.texto); app.notificarTexto('Aviso — ' + d.aviso.de.nome, d.aviso.texto); } }
         else if (tipo === 'historico:novo') carregarHistorico();
@@ -99,6 +178,7 @@
   }
 
   if ($('#busca-morador')) $('#busca-morador').oninput = () => { if (contatos) carregarContatos(); };
+  if ($('#card-nao-perturbe')) $('#card-nao-perturbe').onclick = alternarNaoPerturbe;
   async function carregarContatos() {
     try { contatos = await (await fetch('/api/contatos')).json(); localStorage.setItem('interfone.contatos', JSON.stringify(contatos)); }
     catch { const c = localStorage.getItem('interfone.contatos'); if (!c) return; contatos = JSON.parse(c); }
@@ -124,7 +204,7 @@
       const proprio = a.apto === usuario.apto;
       return `<div class="apto" data-apto="${esc(a.apto)}"><div class="apto-topo"><div><span class="apto-nome">${esc(U.rotuloUnidade(a.apto))}</span>${proprio ? ' <span class="apto-bloco">(seu)</span>' : ''}</div>
           <button class="ligar-apto precisa-rede" data-apto="${esc(a.apto)}" ${outros.length ? '' : 'disabled'} type="button">📞 Ligar</button></div>
-          ${a.moradores.length ? a.moradores.map(m => `<div class="pessoa"><span class="dot ${m.online ? 'on' : ''}"></span><div class="info">${esc(m.nome)}<small>${ROTULO[m.papel]} · ${esc(m.telefone)} · ${m.online ? 'online' : 'offline'}</small></div></div>`).join('') : '<div class="pessoa"><div class="info"><small>Ninguém cadastrado ainda</small></div></div>'}
+          ${a.moradores.length ? a.moradores.map(m => `<div class="pessoa"><span class="dot ${m.online ? 'on' : ''}"></span><div class="info">${esc(m.nome)}<small>${ROTULO[m.papel] || ''} · ${m.online ? 'online' : 'offline'}${m.naoPerturbe ? ' <span class="np-aviso">🌙 Não perturbe — não está atendendo</span>' : ''}</small></div></div>`).join('') : '<div class="pessoa"><div class="info"><small>Ninguém cadastrado ainda</small></div></div>'}
         </div>`;
     };
     const grupos = new Map();
@@ -159,7 +239,7 @@
   }
   $('#aviso-enviar').onclick = () => { const t = $('#aviso-texto').value.trim(); if (!t) return; app.enviar({ type: 'aviso', texto: t }); $('#aviso-texto').value = ''; toast(usuario.bloco ? 'Aviso enviado ao bloco.' : 'Aviso enviado ao condomínio.'); };
 
-  const RES = { atendida: 'Atendida', indisponivel: 'Indisponível', cancelada: 'Não atendida' };
+  const RES = { atendida: 'Atendida', indisponivel: 'Indisponível', cancelada: 'Não atendida', nao_perturbe: 'Não perturbe' };
   async function carregarHistorico() {
     try {
       const l = await (await fetch('/api/historico?apto=' + usuario.apto)).json();

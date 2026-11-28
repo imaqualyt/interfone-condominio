@@ -135,3 +135,16 @@ button.rb:disabled { opacity:1; }
   width: 100%; background: #ecfdf5; color: #064e3b; font-size: .82rem; padding: 8px 14px;
 }
 .faixa-online.alerta { background: #fef3c7; color: #78350f; }
+
+.card-nao-perturbe { display:flex; align-items:center; gap:12px; width:100%; text-align:left; cursor:pointer; border:1px solid var(--borda); background:var(--card); color:inherit; }
+.card-nao-perturbe .np-icone { font-size:28px; line-height:1; }
+.card-nao-perturbe .np-texto { flex:1; }
+.card-nao-perturbe .np-texto strong { display:block; font-size:18px; }
+.card-nao-perturbe .np-texto small { display:block; opacity:.85; margin-top:2px; }
+.card-nao-perturbe .np-chave { font-weight:700; font-size:13px; padding:4px 8px; border-radius:999px; background:#e5e7eb; }
+.card-nao-perturbe.ativo { background:linear-gradient(135deg,#5b21b6,#4c1d95); color:#fff; border:0; }
+.card-nao-perturbe.ativo .np-chave { background:#f3e8ff; color:#4c1d95; }
+.faixa-nao-perturbe { background:#4c1d95; color:#fff; text-align:center; padding:8px 12px; font-weight:700; }
+.tag.nao_perturbe { background:#4c1d95; color:#fff; }
+.pessoa .np-aviso { color:#6d28d9; font-weight:700; }
+.portaria-card + .card-nao-perturbe, .card-nao-perturbe + .portaria-card { }

@@ -72,7 +72,6 @@ app.use(express.json({ limit: '12mb' }));
 app.use(express.urlencoded({ extended: true, limit: '12mb' }));
 
 const uid = () => crypto.randomBytes(6).toString('hex');
-const mascarar = t => '••••' + String(t).replace(/\D/g, '').slice(-4);
 const soDigitos = t => String(t || '').replace(/\D/g, '');
 
 // Número da portaria: o valor salvo no painel (db.portariaTelefone) sempre prevalece.
@@ -108,11 +107,40 @@ const rotuloWs = w => w && w.kind === 'portaria'
   : (w && w.kind === 'morador' && w.usuario)
     ? ('morador/' + w.usuario.apto + '/' + w.usuario.nome)
     : 'nao-autenticado';
-const publico = u => {
-  const o = { id: u.id, nome: u.nome, apto: u.apto, papel: u.papel, telefone: mascarar(u.telefone) };
+// Telefone do morador: só vai no cadastro/entrada/ /api/me da PRÓPRIA pessoa.
+// Nos demais payloads o campo fica '' para apps 1.0.8–1.0.10 não quebrarem
+// (eles interpolam m['telefone']; null viraria a palavra "null").
+const publico = (u, { proprio } = {}) => {
+  const o = {
+    id: u.id, nome: u.nome, apto: u.apto, papel: u.papel,
+    telefone: proprio ? formatarTelefone(u.telefone) : '',
+    naoPerturbe: !!u.naoPerturbe
+  };
   if (u.bloco) o.bloco = u.bloco;
   return o;
 };
+
+function moradorDaReq(req, res) {
+  const id = (req.headers['x-user-id'] || (req.body && req.body.userId) || req.query.userId || '').toString();
+  const u = db.usuarios.find(x => x.id === id);
+  if (!u) { res.status(401).json({ erro: 'Não autorizado.' }); return null; }
+  return u;
+}
+
+function sanitizarTentativas(tent) {
+  return (tent || []).map(t => ({ papel: t.papel, nome: t.nome, resultado: t.resultado }));
+}
+function sanitizarHistoricoItem(h) {
+  if (!h || typeof h !== 'object') return h;
+  return { ...h, tentativas: sanitizarTentativas(h.tentativas) };
+}
+function mensagemNaoPerturbe(lista) {
+  if (lista && lista.length === 1) {
+    const r = (ROTULO[lista[0].papel] || 'Morador').toLowerCase();
+    return 'O ' + r + ' está em Não perturbe';
+  }
+  return 'O apartamento está em Não perturbe';
+}
 
 let presencaTimer = null;
 function transmitirPresenca() {
@@ -132,7 +160,7 @@ app.post('/api/registrar', (req, res) => {
   if (telefone.length < 10 || telefone.length > 13) return res.status(400).json({ erro: 'Telefone inválido (use DDD + número).' });
   const existente = db.usuarios.find(u => u.apto === apto && u.papel === papel);
   if (existente) {
-    if (existente.telefone === telefone) return res.json({ usuario: publico(existente), jaCadastrado: true });
+    if (existente.telefone === telefone) return res.json({ usuario: publico(existente, { proprio: true }), jaCadastrado: true });
     return res.status(409).json({ erro: `Já existe um ${ROTULO[papel].toLowerCase()} cadastrado no apto ${apto} com outro telefone.` });
   }
   const u = { id: uid(), nome, apto, telefone, papel, criadoEm: new Date().toISOString() };
@@ -141,7 +169,7 @@ app.post('/api/registrar', (req, res) => {
   db.usuarios.push(u);
   salvar();
   transmitirPresenca();
-  res.json({ usuario: publico(u) });
+  res.json({ usuario: publico(u, { proprio: true }) });
 });
 
 app.post('/api/entrar', (req, res) => {
@@ -149,7 +177,7 @@ app.post('/api/entrar', (req, res) => {
   const telefone = soDigitos(req.body.telefone);
   const u = db.usuarios.find(x => x.apto === apto && x.telefone === telefone);
   if (!u) return res.status(404).json({ erro: 'Cadastro não encontrado. Confira apartamento e telefone.' });
-  res.json({ usuario: publico(u) });
+  res.json({ usuario: publico(u, { proprio: true }) });
 });
 
 app.get('/api/apartamentos', (req, res) => res.json(apartamentos));
@@ -176,7 +204,7 @@ app.get('/api/historico', (req, res) => {
   if (!req.query.apto && !exigirSenhaPortaria(req, res)) return;
   let h = db.historico;
   if (req.query.apto) h = h.filter(x => x.de.apto === req.query.apto || x.para.apto === req.query.apto);
-  res.json(h.slice(-50).reverse());
+  res.json(h.slice(-50).reverse().map(sanitizarHistoricoItem));
 });
 
 app.get('/api/avisos', (req, res) => {
@@ -200,6 +228,24 @@ const ctxMensagens = {
 };
 anexarMensagens(app, ctxMensagens);
 
+app.get('/api/me', (req, res) => {
+  const u = moradorDaReq(req, res);
+  if (!u) return;
+  res.json({ usuario: publico(u, { proprio: true }) });
+});
+
+app.post('/api/nao-perturbe', (req, res) => {
+  const u = moradorDaReq(req, res);
+  if (!u) return;
+  const ativo = !!(req.body && req.body.ativo);
+  u.naoPerturbe = ativo;
+  salvar();
+  socketsDoUsuario(u.id).forEach(w => enviar(w, {
+    type: 'nao-perturbe', ativo, usuario: publico(u, { proprio: true })
+  }));
+  transmitirPresenca();
+  res.json({ ok: true, naoPerturbe: ativo, usuario: publico(u, { proprio: true }) });
+});
 
 app.post('/api/portaria/telefone', (req, res) => {
   if (!exigirSenhaPortaria(req, res)) return;
@@ -232,7 +278,11 @@ function montarPernas(alvo, chamador) {
   return db.usuarios
     .filter(u => u.apto === alvo.apto && u.id !== chamador.userId)
     .sort((a, b) => PAPEIS.indexOf(a.papel) - PAPEIS.indexOf(b.papel)) // 1º morador, 2º proprietário
-    .map(u => ({ userId: u.id, nome: u.nome, papel: u.papel, telefone: mascarar(u.telefone), rotulo: `${ROTULO[u.papel]} (${mascarar(u.telefone)})` }));
+    .map(u => ({
+      userId: u.id, nome: u.nome, papel: u.papel,
+      rotulo: ROTULO[u.papel] || u.papel,
+      naoPerturbe: !!u.naoPerturbe
+    }));
 }
 
 function iniciarChamada(ws, msg) {
@@ -245,14 +295,19 @@ function iniciarChamada(ws, msg) {
   const chamador = ws.kind === 'portaria'
     ? { tipo: 'portaria', nome: ws.nome || 'Portaria', apto: null, userId: null }
     : { tipo: 'morador', nome: ws.usuario.nome, apto: ws.usuario.apto, userId: ws.userId };
+  const candidatos = montarPernas(alvo, chamador);
+  const bloqueados = candidatos.filter(p => p.naoPerturbe);
+  const pernas = candidatos.filter(p => !p.naoPerturbe);
   const c = {
     id: uid(), ws, chamador, alvo, timeoutSeg, estado: 'tocando',
-    pernas: montarPernas(alvo, chamador), idx: -1, pendentes: new Set(), timer: null,
-    calleeWs: null, inicio: Date.now(), atendidaEm: null, tentativas: []
+    pernas, idx: -1, pendentes: new Set(), timer: null,
+    calleeWs: null, inicio: Date.now(), atendidaEm: null, tentativas: [],
+    bloqueadosNaoPerturbe: bloqueados
   };
   chamadas.set(c.id, c);
   ws.callId = c.id;
   enviar(ws, { type: 'call:started', callId: c.id, timeoutSeg });
+  if (candidatos.length && !pernas.length) return finalizar(c, 'nao_perturbe');
   proximaPerna(c);
 }
 
@@ -289,7 +344,7 @@ function proximaPerna(c) {
   const perna = c.pernas[c.idx];
   const todos = perna.portaria ? socketsPortaria() : socketsDoUsuario(perna.userId);
   const livres = todos.filter(w => !w.callId && w !== c.ws);
-  const tentativa = { papel: perna.papel, nome: perna.nome, telefone: perna.telefone || null, resultado: null };
+  const tentativa = { papel: perna.papel, nome: perna.nome, resultado: null };
   c.tentativas.push(tentativa);
   if (!livres.length) {
     if (!todos.length && !c.rechecagem) {
@@ -377,7 +432,9 @@ function finalizar(c, resultado, quem) {
   const duracaoSeg = eraAtiva ? Math.round((Date.now() - c.atendidaEm) / 1000) : 0;
   const tent = c.tentativas || [];
   const tocou = tent.some(x => x.resultado === 'sem_resposta' || x.resultado === 'recusada' || x.resultado === 'ocupado');
-  const texto = resultado === 'indisponivel'
+  const texto = resultado === 'nao_perturbe'
+    ? mensagemNaoPerturbe(c.bloqueadosNaoPerturbe)
+    : resultado === 'indisponivel'
     ? (c.alvo.tipo === 'portaria'
         ? (tocou
             ? 'Portaria indisponível (ninguém atendeu no painel).'
@@ -390,7 +447,7 @@ function finalizar(c, resultado, quem) {
     id: c.id, em: new Date(c.inicio).toISOString(),
     de: { tipo: c.chamador.tipo, nome: c.chamador.nome, apto: c.chamador.apto },
     para: { tipo: c.alvo.tipo, apto: c.alvo.apto || null },
-    tentativas: c.tentativas,
+    tentativas: sanitizarTentativas(c.tentativas),
     resultado: resultado === 'encerrada' ? 'atendida' : resultado,
     atendidaPor: c.atendidaPor || null,
     fallback: c.tentativas.length > 1,
@@ -410,8 +467,9 @@ function finalizar(c, resultado, quem) {
   });
   if (quem) enviar(quem, { type: 'call:ended', callId: c.id, motivo: resultado, texto, proprio: true });
   chamadas.delete(c.id);
-  socketsPortaria().forEach(w => enviar(w, { type: 'historico:novo', entrada }));
-  conexoes.forEach(w => { if (w.kind === 'morador' && w.usuario && [c.chamador.apto, c.alvo.apto].includes(w.usuario.apto)) enviar(w, { type: 'historico:novo', entrada }); });
+  const entradaPublica = sanitizarHistoricoItem(entrada);
+  socketsPortaria().forEach(w => enviar(w, { type: 'historico:novo', entrada: entradaPublica }));
+  conexoes.forEach(w => { if (w.kind === 'morador' && w.usuario && [c.chamador.apto, c.alvo.apto].includes(w.usuario.apto)) enviar(w, { type: 'historico:novo', entrada: entradaPublica }); });
 }
 
 function aviso(ws, msg) {
