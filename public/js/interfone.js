@@ -136,6 +136,7 @@
       this.pararToque(); this.fecharNotificacao(c.id);
       c.estado = 'conectando';
       this.mostrar({ nome: c.peer, status: 'Conectando…', botoes: ['mudo', 'desligar'] });
+      this.ofertante = false; this.reinicios = 0; this.ultimoReinicio = 0;
       try { await this.prepararPc(); } catch (e) { this.aviso('Não foi possível usar o microfone: ' + e.message); return this.desligar(); }
       this.enviar({ type: 'call:answer', callId: c.id });
     }
@@ -193,7 +194,7 @@
       if (this.pc) { try { this.pc.close(); } catch {} this.pc = null; }
       if (this.stream) { this.stream.getTracks().forEach(t => t.stop()); this.stream = null; }
       const a = $('#audio-remoto'); if (a) a.srcObject = null;
-      clearInterval(this.timerTick); this.call = null; this.pendingIce = []; this.muted = false;
+      clearInterval(this.timerTick); clearTimeout(this.vigiaIce); this.call = null; this.pendingIce = []; this.muted = false;
       this.ice = 'novo'; window.__ice = 'novo';
     }
 
@@ -206,13 +207,48 @@
         this.ice = pc.iceConnectionState; window.__ice = pc.iceConnectionState;
         const el = $('#chamada-ice', this.tela); if (el) el.textContent = 'áudio: ' + pc.iceConnectionState;
         if (['connected', 'completed'].includes(pc.iceConnectionState) && this.call && this.call.estado !== 'ativa') this.ativa();
-        if (pc.iceConnectionState === 'failed') this.aviso('Falha na conexão de áudio (pode faltar um servidor TURN).');
+        const st = pc.iceConnectionState;
+        clearTimeout(this.vigiaIce);
+        if (st === 'disconnected') {
+          // 1.0.14: queda momentânea do caminho de áudio. Espera 4 s; se não voltar, reinicia o ICE.
+          if (el) el.textContent = 'áudio: reconectando…';
+          this.vigiaIce = setTimeout(() => this.reiniciarIce(), 4000);
+        } else if (st === 'failed') {
+          if (el) el.textContent = 'áudio: reconectando…';
+          this.reiniciarIce();
+        }
       };
       pc.ontrack = e => { const a = $('#audio-remoto'); a.srcObject = e.streams[0]; a.play().catch(() => {}); };
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       this.stream.getAudioTracks().forEach(t => pc.addTrack(t, this.stream));
     }
+    // 1.0.14: reinício de ICE. Quem fez a oferta (quem ligou) gera nova oferta com iceRestart;
+    // o outro lado só pede ({reiniciarIce:true}). No máximo 1 a cada 6 s e 6 por chamada.
+    async reiniciarIce(pedidoRemoto) {
+      const pc = this.pc;
+      if (!pc || !this.call) return;
+      const agora = Date.now();
+      if (!pedidoRemoto && this.ultimoReinicio && agora - this.ultimoReinicio < 6000) return;
+      if ((this.reinicios || 0) >= 6) { this.aviso('Falha na conexão de áudio (pode faltar um servidor TURN).'); return; }
+      this.ultimoReinicio = agora;
+      this.reinicios = (this.reinicios || 0) + 1;
+      try {
+        if (this.ofertante) {
+          if (pc.restartIce) pc.restartIce();
+          const offer = await pc.createOffer({ iceRestart: true });
+          await pc.setLocalDescription(offer);
+          this.enviar({ type: 'rtc', callId: this.call.id, data: { sdp: pc.localDescription } });
+        } else {
+          this.enviar({ type: 'rtc', callId: this.call.id, data: { reiniciarIce: true } });
+        }
+      } catch (e) { console.warn('reiniciarIce', e); }
+      clearTimeout(this.vigiaIce);
+      this.vigiaIce = setTimeout(() => {
+        if (this.pc === pc && !['connected', 'completed'].includes(pc.iceConnectionState)) this.reiniciarIce();
+      }, 10000);
+    }
     async iniciarRtc(ofertante) {
+      this.ofertante = !!ofertante; this.reinicios = 0; this.ultimoReinicio = 0;
       try {
         await this.prepararPc();
         if (ofertante) {
@@ -228,6 +264,7 @@
     async rtc(d) {
       if (!this.pc) { return; }
       try {
+        if (d.reiniciarIce) { if (this.ofertante) await this.reiniciarIce(true); return; }
         if (d.sdp) {
           await this.pc.setRemoteDescription(d.sdp);
           for (const c of this.pendingIce) await this.pc.addIceCandidate(c);

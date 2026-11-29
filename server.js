@@ -371,6 +371,43 @@ function msgIncoming(c, perna) {
 
 // Aparelho que conecta DURANTE o toque (ex.: o app abriu pela notificação de chamada
 // que o serviço em segundo plano mostrou) também recebe a chamada em andamento.
+// 1.0.14: estatísticas de mídia que o app manda no fim da chamada (só log, para diagnosticar
+// "a voz some e volta": caminho direto/TURN, UDP/TCP, perda, áudio ocultado, quedas do ICE).
+function numStat(v, casas = 0) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return null;
+  const f = Math.pow(10, casas);
+  return Math.round(n * f) / f;
+}
+function fmtStat(v, casas, sufixo = '') {
+  const n = numStat(v, casas);
+  return n == null ? '?' : n + sufixo;
+}
+function txtStat(v) {
+  const t = String(v == null ? '' : v).replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 16);
+  return t || '?';
+}
+function logStatsChamada(ws, msg) {
+  const st = msg && typeof msg.stats === 'object' && msg.stats ? msg.stats : {};
+  const id = txtStat(msg.callId);
+  const partes = [
+    'caminho=' + txtStat(st.local) + '/' + txtStat(st.protocolo) + (st.relayProtocolo ? '(' + txtStat(st.relayProtocolo) + ')' : '') + '>' + txtStat(st.remoto),
+    'perdaRecebida=' + fmtStat(st.perdaPct, 1, '%'),
+    'ocultado=' + fmtStat(st.ocultadoPct, 1, '%'),
+    'perdaEnviada=' + fmtStat(st.perdaRemotaPct, 1, '%'),
+    'jitter=' + fmtStat(st.jitterMs, 0, 'ms'),
+    'rtt=' + fmtStat(st.rttMs, 0, 'ms'),
+    'buracos=' + fmtStat(st.buracos, 0),
+    'micMudo=' + fmtStat(st.micSilencioso, 0),
+    'quedasIce=' + fmtStat(st.quedas, 0),
+    'reinicios=' + fmtStat(st.reinicios, 0),
+    'dur=' + fmtStat(st.duracao, 0, 's'),
+    'vivaVoz=' + (st.vivaVoz === true ? 'sim' : st.vivaVoz === false ? 'nao' : '?'),
+    'tela=' + txtStat(st.tela)
+  ];
+  console.log('[rtc] ' + id + ' ' + rotuloWs(ws) + ' ' + partes.join(' '));
+}
+
 function reentregarChamadas(ws) {
   chamadas.forEach(c => {
     if (c.estado !== 'tocando' || !c.pendentes || c.pendentes.size === 0) return;
@@ -575,9 +612,13 @@ wss.on('connection', ws => {
       }
       // origem: 'app' (tela), 'servico' (segundo plano do Android) ou 'web'. Só diagnóstico/log.
       ws.origem = ORIGENS.has(String(msg.origem)) ? String(msg.origem) : 'antigo';
+      // 1.0.14: o serviço diz quem o ligou ('app' = tela/desenvolvedor, 'sistema' = boot/religamento) e a versão.
+      ws.inicio = /^[a-z]{2,12}$/.test(String(msg.inicio || '')) ? String(msg.inicio) : '';
+      ws.versao = /^[0-9.+]{1,16}$/.test(String(msg.versao || '')) ? String(msg.versao) : '';
+      ws.conectouEm = Date.now();
       conexoes.add(ws);
       ws.falhasPing = 0;
-      console.log('[ws] conectou ' + rotuloWs(ws));
+      console.log('[ws] conectou ' + rotuloWs(ws) + (ws.inicio ? ' inicio=' + ws.inicio : '') + (ws.versao ? ' v' + ws.versao : ''));
       const payloadHello = { type: 'hello:ok', timeoutPadrao: TIMEOUT_PADRAO, iceServers: iceServers(), origem: ws.origem };
       enviar(ws, payloadHello);
       reentregarChamadas(ws);
@@ -602,15 +643,19 @@ wss.on('connection', ws => {
         return enviar(destino, { type: 'rtc', callId: c.id, data: msg.data });
       }
       case 'aviso': return aviso(ws, msg);
+      case 'call:stats': return logStatsChamada(ws, msg);
       case 'ping':
         ws.isAlive = true;
         ws.falhasPing = 0;
         return enviar(ws, { type: 'pong', t: Date.now() });
     }
   });
-  ws.on('close', () => {
+  ws.on('close', (codigo, motivo) => {
     if (!conexoes.has(ws)) return;
-    console.log('[ws] saiu ' + rotuloWs(ws));
+    // Código de fechamento: 1000/1001/1005 = o app fechou (nossa lógica ou o sistema encerrando
+    // o isolate com educação); 1006 = conexão cortada sem aviso (processo morto, rede caiu).
+    const vida = ws.conectouEm ? Math.round((Date.now() - ws.conectouEm) / 1000) : null;
+    console.log('[ws] saiu ' + rotuloWs(ws) + ' codigo=' + codigo + (motivo && motivo.length ? ' motivo=' + String(motivo).slice(0, 60) : '') + (vida != null ? ' vida=' + vida + 's' : '') + (ws.derrubadoPorPing ? ' (sem resposta ao ping)' : ''));
     // Se estava tocando como destinatário, trata como "fora do ar"
     chamadas.forEach(c => {
       if (c.estado === 'tocando' && c.pendentes.has(ws)) {
@@ -632,6 +677,7 @@ setInterval(() => wss.clients.forEach(w => {
     w.falhasPing = (w.falhasPing || 0) + 1;
     if (w.falhasPing >= 2) {
       console.log('[ws] timeout ' + rotuloWs(w));
+      w.derrubadoPorPing = true;
       return w.terminate();
     }
   } else {
