@@ -51,7 +51,7 @@
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = this.ws = new WebSocket(`${proto}//${location.host}/ws`);
       ws.onmessage = ev => this.receber(JSON.parse(ev.data));
-      ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', ...this.hello() }));
+      ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', origem: 'web', ...this.hello() }));
       ws.onclose = () => {
         this.pararPing();
         window.__wsOff = true; window.__wsOk = false; window.__atualizarFaixa && window.__atualizarFaixa();

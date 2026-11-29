@@ -367,6 +367,17 @@ async function testeTurnPuppeteer(iceServers) {
     const telDepoisFmt = telDepois.portariaTelefone || telDepois.portariaTelefoneDigitos || '';
     check(telDepoisFmt === telAtual, 'F) telefone da portaria NÃO foi alterado no teste');
 
+    console.log('\nH) Origem da conexão (app / serviço em segundo plano)');
+    const servico601 = new Cliente({ kind: 'morador', userId: r1.json.usuario.id, origem: 'servico' }, 'servico-601');
+    const antigo601 = new Cliente({ kind: 'morador', userId: r1.json.usuario.id }, 'antigo-601');
+    clientes.push(servico601, antigo601);
+    const hServ = await servico601.conectar();
+    const hAnt = await antigo601.conectar();
+    check(hServ.origem === 'servico', 'H) hello com origem=servico é reconhecido (hello:ok.origem=' + hServ.origem + ')');
+    check(hAnt.origem === 'antigo', 'H) app antigo sem origem continua entrando (origem=' + hAnt.origem + ')');
+    servico601.fechar(); antigo601.fechar();
+    await sleep(300);
+
     console.log('\nG) Linha ocupada (por pessoa, não por socket)');
     morador116.autoAtender = true;
     morador116.limparMsgs();

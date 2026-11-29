@@ -119,11 +119,12 @@ const chamadas = new Map(); // id -> chamada
 const enviar = (ws, obj) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); };
 const socketsDoUsuario = id => [...conexoes].filter(w => w.kind === 'morador' && w.userId === id);
 const socketsPortaria = () => [...conexoes].filter(w => w.kind === 'portaria');
-const rotuloWs = w => w && w.kind === 'portaria'
+const ORIGENS = new Set(['app', 'servico', 'web']);
+const rotuloWs = w => (w && w.kind === 'portaria'
   ? ('portaria/' + (w.nome || 'Portaria'))
   : (w && w.kind === 'morador' && w.usuario)
     ? ('morador/' + w.usuario.apto + '/' + w.usuario.nome)
-    : 'nao-autenticado';
+    : 'nao-autenticado') + (w && w.origem ? ' (' + w.origem + ')' : '');
 // Telefone do morador: só vai no cadastro/entrada/ /api/me da PRÓPRIA pessoa.
 // Nos demais payloads o campo fica '' para apps 1.0.8–1.0.10 não quebrarem
 // (eles interpolam m['telefone']; null viraria a palavra "null").
@@ -559,6 +560,7 @@ wss.on('connection', ws => {
   ws.on('pong', () => { ws.isAlive = true; });
   ws.on('message', raw => {
     let msg; try { msg = JSON.parse(raw); } catch { return; }
+    ws.isAlive = true; // qualquer mensagem prova que a conexão está viva
     if (msg.type === 'hello') {
       if (msg.kind === 'portaria') {
         // Senha opcional: apps antigos ainda enviam. Sem senha, o painel abre normalmente.
@@ -571,10 +573,12 @@ wss.on('connection', ws => {
         if (!u) return enviar(ws, { type: 'erro', codigo: 'usuario_invalido', texto: 'Cadastro não encontrado. Entre novamente.' });
         ws.kind = 'morador'; ws.userId = u.id; ws.usuario = u;
       }
+      // origem: 'app' (tela), 'servico' (segundo plano do Android) ou 'web'. Só diagnóstico/log.
+      ws.origem = ORIGENS.has(String(msg.origem)) ? String(msg.origem) : 'antigo';
       conexoes.add(ws);
       ws.falhasPing = 0;
       console.log('[ws] conectou ' + rotuloWs(ws));
-      const payloadHello = { type: 'hello:ok', timeoutPadrao: TIMEOUT_PADRAO, iceServers: iceServers() };
+      const payloadHello = { type: 'hello:ok', timeoutPadrao: TIMEOUT_PADRAO, iceServers: iceServers(), origem: ws.origem };
       enviar(ws, payloadHello);
       reentregarChamadas(ws);
       transmitirPresenca();
@@ -620,6 +624,9 @@ wss.on('connection', ws => {
   });
 });
 
+// Janela de conexão zumbi: ping a cada PING_SEG (15 s) e derruba após 2 falhas (~30 s;
+// antes 25 s × 2 ≈ 75 s). Derrubada, a chamada passa para o próximo aparelho/número.
+const PING_SEG = Math.max(5, Number(process.env.PING_SEG || 15));
 setInterval(() => wss.clients.forEach(w => {
   if (!w.isAlive) {
     w.falhasPing = (w.falhasPing || 0) + 1;
@@ -632,7 +639,7 @@ setInterval(() => wss.clients.forEach(w => {
   }
   w.isAlive = false;
   try { w.ping(); } catch {}
-}), 25000);
+}), PING_SEG * 1000);
 
 async function main() {
   await iniciarPersistencia();
