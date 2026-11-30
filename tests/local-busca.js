@@ -24,16 +24,20 @@ async function post(path, body, headers = {}) {
 
   // 2) API
   const nomeA = 'ZZ João Buscável Teste', nomeB = 'ZZ Daniel Buscável Teste';
-  const a = await post('/api/registrar', { nome: nomeA, apto: '205', telefone: '21955550005', papel: 'morador' });
-  const b = await post('/api/registrar', { nome: nomeB, apto: '206', telefone: '21955550006', papel: 'morador' });
-  chk(a.status === 200 && b.status === 200, 'cadastros de teste nos aptos 205 e 206');
+  // Usa duas unidades VAZIAS (nunca mexe em quem já está cadastrado).
+  const livres = (await (await fetch(B + '/api/contatos')).json()).apartamentos
+    .filter(x => /^\d+$/.test(x.apto) && !x.moradores.length).map(x => x.apto);
+  const [AP_A, AP_B] = [livres[livres.length - 1], livres[livres.length - 2]];
+  const a = await post('/api/registrar', { nome: nomeA, apto: AP_A, telefone: '21955550005', papel: 'morador' });
+  const b = await post('/api/registrar', { nome: nomeB, apto: AP_B, telefone: '21955550006', papel: 'morador' });
+  chk(a.status === 200 && b.status === 200, `cadastros de teste nos aptos vazios ${AP_A} e ${AP_B}`);
   const ids = [a.json.usuario && a.json.usuario.id, b.json.usuario && b.json.usuario.id].filter(Boolean);
   const np = await post('/api/nao-perturbe', { ativo: true }, { 'X-User-Id': ids[1] });
-  chk(np.status === 200, 'Não perturbe ligado no 206 (teste)');
+  chk(np.status === 200, 'Não perturbe ligado no ' + AP_B + ' (teste)');
   const busca = async q => (await (await fetch(B + '/api/busca?q=' + encodeURIComponent(q))).json());
   const r1 = await busca('joao buscavel');
   const achou = (r1.resultados || []).find(x => x.nome === nomeA);
-  chk(!!achou && achou.apto === '205', '/api/busca?q=joao buscavel acha o 205 (sem acento)');
+  chk(!!achou && achou.apto === AP_A, '/api/busca?q=joao buscavel acha o ' + AP_A + ' (sem acento)');
   const permitidos = new Set(['nome', 'apto', 'bloco', 'papel', 'naoPerturbe']);
   chk((r1.resultados || []).every(x => Object.keys(x).every(k => permitidos.has(k))), 'resultado só tem nome/apto/bloco/papel/naoPerturbe (sem telefone, sem id)');
   const bruto = JSON.stringify(await busca('buscavel teste'));
@@ -59,14 +63,14 @@ async function post(path, body, headers = {}) {
       await p.type('#busca', 'joao buscavel');
       await sleep(300);
       const vis = await p.$$eval('#lista-aptos .apto', els => els.map(e => ({ apto: e.dataset.apto, botao: !!e.querySelector('.ligar-apto'), marcado: !!e.querySelector('mark.achado') })));
-      chk(vis.length === 1 && vis[0].apto === '205' && vis[0].botao && vis[0].marcado, '/portaria/: "joao buscavel" mostra só o 205, com nome marcado e botão Chamar (' + JSON.stringify(vis) + ')');
+      chk(vis.length === 1 && vis[0].apto === AP_A && vis[0].botao && vis[0].marcado, '/portaria/: "joao buscavel" mostra só o ' + AP_A + ', com nome marcado e botão Chamar (' + JSON.stringify(vis) + ')');
       const texto = await p.$eval('#lista-aptos', e => e.textContent);
       chk(!/955550005/.test(texto), '/portaria/: nenhum telefone no resultado');
-      await p.click('#busca', { clickCount: 3 }); await p.type('#busca', '206'); await sleep(200);
+      await p.click('#busca', { clickCount: 3 }); await p.type('#busca', AP_B); await sleep(200);
       const porNum = await p.$$eval('#lista-aptos .apto', els => els.map(e => e.dataset.apto));
-      chk(porNum.length === 1 && porNum[0] === '206', '/portaria/: busca por número continua (206)');
-      const temNP = await p.$eval('#lista-aptos', e => e.textContent.includes('Não perturbe'));
-      chk(temNP, '/portaria/: 206 mostra o aviso de Não perturbe');
+      chk(porNum.includes(AP_B) && porNum.every(x => x.includes(AP_B)), '/portaria/: busca por número continua (' + AP_B + ')');
+      const temNP = await p.$eval(`#lista-aptos .apto[data-apto="${AP_B}"]`, e => e.textContent.includes('Não perturbe'));
+      chk(temNP, '/portaria/: ' + AP_B + ' mostra o aviso de Não perturbe');
 
       const m = await browser.newPage();
       const usuario = a.json.usuario;
@@ -76,7 +80,7 @@ async function post(path, body, headers = {}) {
       await m.type('#busca-morador', 'DANIEL buscável');
       await sleep(600);
       const vm = await m.$$eval('#lista-contatos .apto', els => els.map(e => ({ apto: e.dataset.apto, botao: !!e.querySelector('.ligar-apto') })));
-      chk(vm.length === 1 && vm[0].apto === '206' && vm[0].botao, '/morador/: "DANIEL buscável" mostra só o 206 com botão Ligar (' + JSON.stringify(vm) + ')');
+      chk(vm.length === 1 && vm[0].apto === AP_B && vm[0].botao, '/morador/: "DANIEL buscável" mostra só o ' + AP_B + ' com botão Ligar (' + JSON.stringify(vm) + ')');
     } catch (e) {
       chk(false, 'teste no navegador: ' + e.message);
     } finally { await browser.close(); }
