@@ -148,3 +148,6 @@ button.rb:disabled { opacity:1; }
 .tag.nao_perturbe { background:#4c1d95; color:#fff; }
 .pessoa .np-aviso { color:#6d28d9; font-weight:700; }
 .portaria-card + .card-nao-perturbe, .card-nao-perturbe + .portaria-card { }
+
+/* 1.0.15: nome que bateu com a busca */
+mark.achado { background: #fde68a; color: inherit; border-radius: 3px; padding: 0 2px; }

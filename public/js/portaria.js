@@ -79,17 +79,22 @@
     desenharAptos();
     preencherTelPortaria(contatos, false);
   }
+  // Nome que bateu com a busca aparece marcado (busca por nome, 1.0.15).
+  function nomeComDestaque(nome) {
+    const q = $('#busca') ? $('#busca').value : '';
+    return U.nomeCorresponde(nome, q) ? '<mark class="achado">' + esc(nome) + '</mark>' : esc(nome);
+  }
   function cardApto(a) {
     return `<div class="apto" data-apto="${esc(a.apto)}"><div class="apto-topo"><div><span class="apto-nome">${esc(U.rotuloUnidade(a.apto))}</span>${a.bloco ? ' <span class="apto-bloco">Bloco ' + esc(a.bloco) + '</span>' : ''}</div>
         <button class="ligar-apto precisa-rede" data-apto="${esc(a.apto)}" ${a.moradores.length ? '' : 'disabled'} type="button">📞 Chamar</button></div>
-        ${a.moradores.length ? a.moradores.map((m, i) => `<div class="pessoa"><span class="dot ${m.online ? 'on' : ''}"></span><div class="info">${i + 1}º · ${esc(m.nome)}<small>${ROTULO[m.papel] || ''} · ${m.online ? 'online' : 'offline'}${m.naoPerturbe ? ' <span class="np-aviso">🌙 Não perturbe — não está atendendo</span>' : ''}</small></div></div>`).join('') : '<div class="pessoa"><div class="info"><small>Ninguém cadastrado</small></div></div>'}
+        ${a.moradores.length ? a.moradores.map((m, i) => `<div class="pessoa"><span class="dot ${m.online ? 'on' : ''}"></span><div class="info">${i + 1}º · ${nomeComDestaque(m.nome)}<small>${ROTULO[m.papel] || ''} · ${m.online ? 'online' : 'offline'}${m.naoPerturbe ? ' <span class="np-aviso">🌙 Não perturbe — não está atendendo</span>' : ''}</small></div></div>`).join('') : '<div class="pessoa"><div class="info"><small>Ninguém cadastrado</small></div></div>'}
       </div>`;
   }
   function desenharAptos() {
     if (!contatos) return;
     const q = $('#busca').value.trim();
-    const lista = contatos.apartamentos.filter(a => U.corresponde(a.apto, q));
-    if (!lista.length) { $('#lista-aptos').innerHTML = '<div class="vazio">Nenhum apartamento encontrado.</div>'; return; }
+    const lista = contatos.apartamentos.filter(a => U.correspondeApto(a, q));
+    if (!lista.length) { $('#lista-aptos').innerHTML = '<div class="vazio">Nenhum apartamento ou morador encontrado.</div>'; return; }
     const grupos = new Map();
     for (const a of lista) {
       const usarBloco = temBlocos(contatos);

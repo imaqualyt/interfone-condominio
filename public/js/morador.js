@@ -199,23 +199,24 @@
       linha.removeAttribute('href');
     }
     if (cardPortaria) cardPortaria.classList.toggle('destaque-linha', !online && !!tel);
+    const q = ($('#busca-morador') ? $('#busca-morador').value : '').trim();
     const card = a => {
       const outros = a.moradores.filter(m => m.id !== usuario.id);
       const proprio = a.apto === usuario.apto;
       return `<div class="apto" data-apto="${esc(a.apto)}"><div class="apto-topo"><div><span class="apto-nome">${esc(U.rotuloUnidade(a.apto))}</span>${proprio ? ' <span class="apto-bloco">(seu)</span>' : ''}</div>
           <button class="ligar-apto precisa-rede" data-apto="${esc(a.apto)}" ${outros.length ? '' : 'disabled'} type="button">📞 Ligar</button></div>
-          ${a.moradores.length ? a.moradores.map(m => `<div class="pessoa"><span class="dot ${m.online ? 'on' : ''}"></span><div class="info">${esc(m.nome)}<small>${ROTULO[m.papel] || ''} · ${m.online ? 'online' : 'offline'}${m.naoPerturbe ? ' <span class="np-aviso">🌙 Não perturbe — não está atendendo</span>' : ''}</small></div></div>`).join('') : '<div class="pessoa"><div class="info"><small>Ninguém cadastrado ainda</small></div></div>'}
+          ${a.moradores.length ? a.moradores.map(m => `<div class="pessoa"><span class="dot ${m.online ? 'on' : ''}"></span><div class="info">${U.nomeCorresponde(m.nome, q) ? '<mark class="achado">' + esc(m.nome) + '</mark>' : esc(m.nome)}<small>${ROTULO[m.papel] || ''} · ${m.online ? 'online' : 'offline'}${m.naoPerturbe ? ' <span class="np-aviso">🌙 Não perturbe — não está atendendo</span>' : ''}</small></div></div>`).join('') : '<div class="pessoa"><div class="info"><small>Ninguém cadastrado ainda</small></div></div>'}
         </div>`;
     };
     const grupos = new Map();
-    const q = ($('#busca-morador') ? $('#busca-morador').value : '').trim();
-    for (const a of contatos.apartamentos.filter(a => U.corresponde(a.apto, q))) {
+    for (const a of contatos.apartamentos.filter(a => U.correspondeApto(a, q))) {
       const usarBloco = temBlocos(contatos);
       const key = usarBloco ? (a.bloco || '') : U.chaveGrupo(a.apto);
       const titulo = usarBloco ? (a.bloco ? 'Bloco ' + a.bloco : '') : U.rotuloGrupo(key);
       if (!grupos.has(key)) grupos.set(key, { titulo, aptos: [] });
       grupos.get(key).aptos.push(a);
     }
+    if (!grupos.size) { $('#lista-contatos').innerHTML = '<div class="vazio">Nenhum apartamento ou morador encontrado.</div>'; return; }
     $('#lista-contatos').innerHTML = [...grupos.values()].map(g =>
       (g.titulo ? `<h3 class="grupo-aptos">${esc(g.titulo)}</h3>` : '') + '<div class="grade-aptos">' + g.aptos.map(card).join('') + '</div>'
     ).join('');

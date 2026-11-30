@@ -36,6 +36,20 @@
     if (!q) return true;
     return String(apto).toLowerCase().includes(String(q).trim().toLowerCase());
   }
+  // Busca por nome (1.0.15): sem diferenciar maiúsculas nem acentos ("joao" acha "João").
+  function normalizar(t) {
+    return String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  }
+  function nomeCorresponde(nome, q) {
+    const n = normalizar(q);
+    return !!n && normalizar(nome).includes(n);
+  }
+  // Unidade aparece se o número/loja OU o nome de alguém cadastrado nela corresponder.
+  function correspondeApto(a, q) {
+    if (!q || !String(q).trim()) return true;
+    if (corresponde(a.apto, q)) return true;
+    return (a.moradores || []).some(m => nomeCorresponde(m.nome, q));
+  }
   function opcoesAgrupadas(lista, esc) {
     const grupos = [];
     const map = new Map();
@@ -53,5 +67,6 @@
       return `<optgroup label="${esc(rotuloGrupo(k))}">${itens}</optgroup>`;
     }).join('');
   }
-  g.Unidades = { ehLoja, rotuloUnidade, chaveGrupo, rotuloGrupo, formatarDataHoraSP, corresponde, opcoesAgrupadas };
-})(window);
+  g.Unidades = { ehLoja, rotuloUnidade, chaveGrupo, rotuloGrupo, formatarDataHoraSP, corresponde, opcoesAgrupadas, normalizar, nomeCorresponde, correspondeApto };
+  if (typeof module !== 'undefined' && module.exports) module.exports = g.Unidades;
+})(typeof window !== 'undefined' ? window : globalThis);

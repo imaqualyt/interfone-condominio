@@ -216,6 +216,26 @@ app.get('/api/contatos', (req, res) => {
   res.json({ apartamentos: lista, portariaOnline: socketsPortaria().length > 0, blocos, ...publicPortariaTel() });
 });
 
+// 1.0.15: busca por nome (ou unidade). Sem maiúsculas/acentos: "joao" acha "João".
+// Privacidade: devolve SÓ nome, unidade, bloco, papel e Não perturbe — nunca telefone ou id.
+const normalizarBusca = t => String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+app.get('/api/busca', (req, res) => {
+  const q = normalizarBusca(String(req.query.q || '').slice(0, 60));
+  if (q.length < 2) return res.json({ q, resultados: [] });
+  const blocoDe = apto => (apartamentos.find(a => a.apto === apto) || {}).bloco;
+  const resultados = db.usuarios
+    .filter(u => normalizarBusca(u.nome).includes(q) || String(u.apto).toLowerCase().includes(q))
+    .sort((x, y) => String(x.apto).localeCompare(String(y.apto), 'pt-BR', { numeric: true }) || PAPEIS.indexOf(x.papel) - PAPEIS.indexOf(y.papel))
+    .slice(0, 50)
+    .map(u => {
+      const o = { nome: u.nome, apto: u.apto, papel: u.papel, naoPerturbe: !!u.naoPerturbe };
+      const b = u.bloco || blocoDe(u.apto);
+      if (b) o.bloco = b;
+      return o;
+    });
+  res.json({ q, resultados });
+});
+
 app.get('/api/historico', (req, res) => {
   // Sem apto: histórico completo, só da portaria — exige senha.
   // Com apto: o morador vê as ligações do próprio apartamento, sem senha.
