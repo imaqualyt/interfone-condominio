@@ -1,7 +1,7 @@
 (function () {
   const $ = s => document.querySelector(s);
   const ROTULO = { morador: 'Morador', proprietario: 'Proprietário' };
-  let usuario = null, app = null, contatos = null, abaAtual = 'contatos';
+  let usuario = null, companheiro = null, app = null, contatos = null, abaAtual = 'contatos';
   const params = new URLSearchParams(location.search);
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -47,19 +47,45 @@
     const n = usuario && usuario.telefone;
     const visivel = n && !String(n).includes('•');
     box.hidden = !visivel;
-    if (visivel) tel.textContent = 'Seu telefone: ' + fmtTel(n) + ' (só você vê este número).';
+    if (visivel) tel.textContent = 'Seu telefone: ' + fmtTel(n) + ' (só você e o outro contato desta unidade veem).';
+    desenharTelefoneCompanheiro();
+  }
+  function desenharTelefoneCompanheiro() {
+    const box = $('#box-comp-tel');
+    const p = $('#comp-telefone');
+    if (!box || !p || !usuario) { if (box) box.hidden = true; return; }
+    box.hidden = false;
+    const rot = rotuloCompanheiro();
+    const form = $('#form-comp-tel');
+    const btn = $('#btn-editar-tel-comp');
+    if (companheiro) {
+      const n = companheiro.telefone && !String(companheiro.telefone).includes('•') ? fmtTel(companheiro.telefone) : '';
+      p.textContent = 'Telefone do ' + rot.toLowerCase() + (companheiro.nome ? ' (' + companheiro.nome + ')' : '') + ': ' + (n || 'não informado') + ' — 2º contato desta unidade, você pode alterar.';
+      if (btn) { btn.hidden = !!(form && !form.hidden); btn.textContent = 'Editar telefone do ' + rot.toLowerCase(); }
+    } else {
+      p.textContent = 'Nenhum ' + rot.toLowerCase() + ' cadastrado nesta unidade. Você pode cadastrar o nome e o telefone (2º número, se o morador não atender).';
+      if (btn) { btn.hidden = !!(form && !form.hidden); btn.textContent = 'Cadastrar ' + rot.toLowerCase(); }
+    }
   }
   async function atualizarMe() {
     if (!usuario || !usuario.id) return;
     try {
       const r = await fetch('/api/me', { headers: headersMorador() });
       const j = await r.json();
-      if (r.ok && j.usuario) {
-        usuario = Object.assign({}, usuario, j.usuario);
-        salvarUsuario();
-        desenharNaoPerturbe();
-      }
+      if (r.ok) aplicarPainel(j);
     } catch (e) {}
+  }
+  function aplicarPainel(j) {
+    if (j && j.usuario) usuario = Object.assign({}, usuario || {}, j.usuario);
+    companheiro = (j && j.companheiro) || null;
+    salvarUsuario();
+    desenharNaoPerturbe();
+  }
+  function papelCompanheiro() {
+    return (usuario && usuario.papel === 'proprietario') ? 'morador' : 'proprietario';
+  }
+  function rotuloCompanheiro() {
+    return ROTULO[papelCompanheiro()] || 'Proprietário';
   }
   async function alternarNaoPerturbe() {
     if (!usuario) return;
@@ -303,6 +329,65 @@
       if (formMeuTel) formMeuTel.hidden = true;
       if (btnEditarTel) btnEditarTel.hidden = false;
       toast('Telefone atualizado.');
+    } catch (err) {
+      if (erro) erro.textContent = err.message;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+
+  // 1.0.17: editar/cadastrar o telefone do outro contato da mesma unidade (morador ↔ proprietário).
+  const btnEditarComp = $('#btn-editar-tel-comp');
+  const formCompTel = $('#form-comp-tel');
+  function abrirFormComp() {
+    if (!formCompTel) return;
+    formCompTel.hidden = false;
+    if (btnEditarComp) btnEditarComp.hidden = true;
+    const erro = $('#erro-comp-tel'); if (erro) erro.textContent = '';
+    const nome = $('#nome-comp');
+    const tel = $('#tel-comp');
+    const label = $('#label-nome-comp');
+    const precisaNome = !companheiro;
+    if (nome) {
+      nome.value = (companheiro && companheiro.nome) || '';
+      nome.hidden = false;
+      nome.parentNode && nome.parentNode;
+    }
+    if (label) { label.hidden = false; label.textContent = 'Nome do ' + rotuloCompanheiro().toLowerCase(); }
+    if (tel) {
+      tel.value = fmtTel(companheiro && companheiro.telefone);
+      (precisaNome && nome ? nome : tel).focus();
+    }
+  }
+  if (btnEditarComp) btnEditarComp.onclick = abrirFormComp;
+  if ($('#btn-cancelar-tel-comp')) $('#btn-cancelar-tel-comp').onclick = () => {
+    if (formCompTel) formCompTel.hidden = true;
+    if (btnEditarComp) btnEditarComp.hidden = false;
+    const erro = $('#erro-comp-tel'); if (erro) erro.textContent = '';
+    desenharTelefoneCompanheiro();
+  };
+  if ($('#btn-salvar-tel-comp')) $('#btn-salvar-tel-comp').onclick = async () => {
+    if (!usuario) return;
+    const erro = $('#erro-comp-tel');
+    const d = String(($('#tel-comp') && $('#tel-comp').value) || '').replace(/\D/g, '');
+    const nome = String(($('#nome-comp') && $('#nome-comp').value) || '').trim();
+    if (erro) erro.textContent = '';
+    if (d.length < 10 || d.length > 13) { if (erro) erro.textContent = 'Telefone inválido (use DDD + número).'; return; }
+    if (!companheiro && nome.length < 2) { if (erro) erro.textContent = 'Informe o nome do ' + rotuloCompanheiro().toLowerCase() + '.'; return; }
+    const btn = $('#btn-salvar-tel-comp');
+    if (btn) btn.disabled = true;
+    try {
+      const r = await fetch('/api/unidade/telefone', {
+        method: 'POST',
+        headers: headersMorador({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ papel: papelCompanheiro(), telefone: d, nome: nome, userId: usuario.id })
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.erro || 'Não foi possível salvar.');
+      aplicarPainel(j);
+      if (formCompTel) formCompTel.hidden = true;
+      if (btnEditarComp) btnEditarComp.hidden = false;
+      toast(j.criado ? (rotuloCompanheiro() + ' cadastrado.') : ('Telefone do ' + rotuloCompanheiro().toLowerCase() + ' atualizado.'));
     } catch (err) {
       if (erro) erro.textContent = err.message;
     } finally {

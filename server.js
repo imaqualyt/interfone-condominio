@@ -178,7 +178,7 @@ app.post('/api/registrar', (req, res) => {
   if (telefone.length < 10 || telefone.length > 13) return res.status(400).json({ erro: 'Telefone inválido (use DDD + número).' });
   const existente = db.usuarios.find(u => u.apto === apto && u.papel === papel);
   if (existente) {
-    if (existente.telefone === telefone) return res.json({ usuario: publico(existente, { proprio: true }), jaCadastrado: true });
+    if (existente.telefone === telefone) return res.json({ ...respostaMe(existente), jaCadastrado: true });
     return res.status(409).json({ erro: `Já existe um ${ROTULO[papel].toLowerCase()} cadastrado no apto ${apto}. Para trocar o telefone, entre com o número atual e toque em Editar no seu cadastro.` });
   }
   const u = { id: uid(), nome, apto, telefone, papel, criadoEm: new Date().toISOString() };
@@ -187,7 +187,7 @@ app.post('/api/registrar', (req, res) => {
   db.usuarios.push(u);
   salvar();
   transmitirPresenca();
-  res.json({ usuario: publico(u, { proprio: true }) });
+  res.json({ ...respostaMe(u) });
 });
 
 app.post('/api/entrar', (req, res) => {
@@ -195,7 +195,7 @@ app.post('/api/entrar', (req, res) => {
   const telefone = soDigitos(req.body.telefone);
   const u = db.usuarios.find(x => x.apto === apto && x.telefone === telefone);
   if (!u) return res.status(404).json({ erro: 'Cadastro não encontrado. Confira apartamento e telefone.' });
-  res.json({ usuario: publico(u, { proprio: true }) });
+  res.json(respostaMe(u));
 });
 
 app.get('/api/apartamentos', (req, res) => res.json(apartamentos));
@@ -266,10 +266,25 @@ const ctxMensagens = {
 };
 anexarMensagens(app, ctxMensagens);
 
+
+// 1.0.17: na mesma unidade, morador e proprietário se vêem (com telefone).
+// A portaria e os outros aptos não recebem esses números (só entram em /api/me e /api/unidade/telefone).
+function companheiroDe(u) {
+  if (!u) return null;
+  return db.usuarios.find(x => x.apto === u.apto && x.id !== u.id && x.papel !== u.papel) || null;
+}
+function respostaMe(u) {
+  const c = companheiroDe(u);
+  return {
+    usuario: publico(u, { proprio: true }),
+    companheiro: c ? publico(c, { proprio: true }) : null
+  };
+}
+
 app.get('/api/me', (req, res) => {
   const u = moradorDaReq(req, res);
   if (!u) return;
-  res.json({ usuario: publico(u, { proprio: true }) });
+  res.json(respostaMe(u));
 });
 
 // 1.0.16: o próprio morador (logado) troca o telefone do cadastro. A portaria e os
@@ -288,7 +303,47 @@ app.post('/api/me/telefone', (req, res) => {
   }
   u.telefone = telefone;
   salvar();
-  res.json({ ok: true, usuario: publico(u, { proprio: true }) });
+  res.json({ ok: true, ...respostaMe(u) });
+});
+
+
+// 1.0.17: morador e proprietário da MESMA unidade editan/definem o telefone um do outro
+// (e o próprio, se mandarem o próprio papel). Sem acesso da portaria ou de outro apto.
+app.post('/api/unidade/telefone', (req, res) => {
+  const u = moradorDaReq(req, res);
+  if (!u) return;
+  const papel = String((req.body && req.body.papel) || '').trim();
+  if (!PAPEIS.includes(papel)) return res.status(400).json({ erro: 'Escolha: morador ou proprietário.' });
+  const telefone = soDigitos(req.body && req.body.telefone);
+  if (telefone.length < 10 || telefone.length > 13) {
+    return res.status(400).json({ erro: 'Telefone inválido (use DDD + número).' });
+  }
+  let alvo = db.usuarios.find(x => x.apto === u.apto && x.papel === papel);
+  const conflito = x => x.apto === u.apto && x.telefone === telefone && (!alvo || x.id !== alvo.id);
+  if (db.usuarios.some(conflito)) {
+    return res.status(409).json({ erro: 'Este telefone já está cadastrado neste apartamento.' });
+  }
+  if (alvo) {
+    alvo.telefone = telefone;
+    const nome = String((req.body && req.body.nome) || '').trim();
+    if (nome.length >= 2 && alvo.id !== u.id) alvo.nome = nome;
+    salvar();
+    return res.json({ ok: true, ...respostaMe(u) });
+  }
+  if (papel === u.papel) {
+    return res.status(404).json({ erro: 'Cadastro não encontrado.' });
+  }
+  const nome = String((req.body && req.body.nome) || '').trim();
+  if (nome.length < 2) {
+    return res.status(400).json({ erro: 'Informe o nome do ' + (ROTULO[papel] || papel).toLowerCase() + '.' });
+  }
+  alvo = { id: uid(), nome, apto: u.apto, telefone, papel, criadoEm: new Date().toISOString() };
+  const bloco = blocoDe(u.apto);
+  if (bloco) alvo.bloco = bloco;
+  db.usuarios.push(alvo);
+  salvar();
+  transmitirPresenca();
+  res.json({ ok: true, criado: true, ...respostaMe(u) });
 });
 
 app.post('/api/nao-perturbe', (req, res) => {
