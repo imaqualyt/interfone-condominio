@@ -75,7 +75,19 @@
       <div id="lista-contatos"></div>
       <div class="card"><button class="sec" id="btn-notif" type="button" style="width:100%">🔔 Ativar notificações e som de chamada</button>
         <p class="dica">Notificações e toque funcionam com a aba/app aberto. Push de verdade (app fechado) só na versão nativa.</p>
-        <p class="dica" id="meu-telefone" hidden></p>
+        <div id="box-meu-tel" hidden>
+          <p class="dica" id="meu-telefone"></p>
+          <button class="sec" id="btn-editar-tel" type="button">Editar telefone</button>
+          <div id="form-meu-tel" hidden>
+            <label for="novo-tel">Novo telefone (com DDD)</label>
+            <input id="novo-tel" type="tel" inputmode="tel" autocomplete="tel" placeholder="(21) 99999-0000">
+            <p class="erro" id="erro-meu-tel"></p>
+            <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap">
+              <button id="btn-salvar-tel" type="button">Salvar</button>
+              <button class="sec" id="btn-cancelar-tel" type="button">Cancelar</button>
+            </div>
+          </div>
+        </div>
         <button class="sec" id="btn-sair" type="button" style="width:100%;margin-top:6px">Sair deste cadastro</button></div>
     </div>
 

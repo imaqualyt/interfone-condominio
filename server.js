@@ -179,7 +179,7 @@ app.post('/api/registrar', (req, res) => {
   const existente = db.usuarios.find(u => u.apto === apto && u.papel === papel);
   if (existente) {
     if (existente.telefone === telefone) return res.json({ usuario: publico(existente, { proprio: true }), jaCadastrado: true });
-    return res.status(409).json({ erro: `Já existe um ${ROTULO[papel].toLowerCase()} cadastrado no apto ${apto} com outro telefone.` });
+    return res.status(409).json({ erro: `Já existe um ${ROTULO[papel].toLowerCase()} cadastrado no apto ${apto}. Para trocar o telefone, entre com o número atual e toque em Editar no seu cadastro.` });
   }
   const u = { id: uid(), nome, apto, telefone, papel, criadoEm: new Date().toISOString() };
   const bloco = blocoDe(apto);
@@ -270,6 +270,25 @@ app.get('/api/me', (req, res) => {
   const u = moradorDaReq(req, res);
   if (!u) return;
   res.json({ usuario: publico(u, { proprio: true }) });
+});
+
+// 1.0.16: o próprio morador (logado) troca o telefone do cadastro. A portaria e os
+// outros moradores não veem e não alteram esse número. Mesma autenticação de /api/me (X-User-Id).
+app.post('/api/me/telefone', (req, res) => {
+  const u = moradorDaReq(req, res);
+  if (!u) return;
+  const telefone = soDigitos(req.body && req.body.telefone);
+  if (telefone.length < 10 || telefone.length > 13) {
+    return res.status(400).json({ erro: 'Telefone inválido (use DDD + número).' });
+  }
+  // No mesmo apto o telefone identifica quem entra (/api/entrar). Não pode repetir.
+  const outro = db.usuarios.find(x => x.id !== u.id && x.apto === u.apto && x.telefone === telefone);
+  if (outro) {
+    return res.status(409).json({ erro: 'Este telefone já está cadastrado neste apartamento.' });
+  }
+  u.telefone = telefone;
+  salvar();
+  res.json({ ok: true, usuario: publico(u, { proprio: true }) });
 });
 
 app.post('/api/nao-perturbe', (req, res) => {

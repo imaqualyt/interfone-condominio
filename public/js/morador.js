@@ -35,16 +35,19 @@
         ? 'Não perturbe ativado — ligações não entram. Mensagens continuam chegando.'
         : 'Quando ligado, você não recebe ligações. Mensagens continuam chegando.';
     }
+    desenharMeuTelefone();
+  }
+  function fmtTel(n) {
+    return (window.formatarTelefoneBR ? formatarTelefoneBR(n) : n) || '';
+  }
+  function desenharMeuTelefone() {
+    const box = $('#box-meu-tel');
     const tel = $('#meu-telefone');
-    if (tel) {
-      const n = usuario && usuario.telefone;
-      if (n && !String(n).includes('•')) {
-        tel.hidden = false;
-        tel.textContent = 'Seu telefone: ' + n + ' (só você vê este número).';
-      } else {
-        tel.hidden = true;
-      }
-    }
+    if (!box || !tel) return;
+    const n = usuario && usuario.telefone;
+    const visivel = n && !String(n).includes('•');
+    box.hidden = !visivel;
+    if (visivel) tel.textContent = 'Seu telefone: ' + fmtTel(n) + ' (só você vê este número).';
   }
   async function atualizarMe() {
     if (!usuario || !usuario.id) return;
@@ -255,6 +258,57 @@
     document.querySelectorAll('.abas [data-aba]').forEach(x => x.classList.toggle('ativa', x === b));
     ['contatos', 'mensagens', 'avisos', 'historico'].forEach(n => { const el = $('#aba-' + n); if (el) el.hidden = n !== abaAtual; });
   });
+
+  // 1.0.16: o próprio morador edita o telefone do cadastro (ninguém mais vê este número).
+  const btnEditarTel = $('#btn-editar-tel');
+  const formMeuTel = $('#form-meu-tel');
+  if (btnEditarTel && formMeuTel) {
+    btnEditarTel.onclick = () => {
+      formMeuTel.hidden = false;
+      btnEditarTel.hidden = true;
+      const erro = $('#erro-meu-tel'); if (erro) erro.textContent = '';
+      const input = $('#novo-tel');
+      if (input) {
+        input.value = fmtTel(usuario && usuario.telefone);
+        input.focus();
+        input.select();
+      }
+    };
+  }
+  if ($('#btn-cancelar-tel')) $('#btn-cancelar-tel').onclick = () => {
+    if (formMeuTel) formMeuTel.hidden = true;
+    if (btnEditarTel) btnEditarTel.hidden = false;
+    const erro = $('#erro-meu-tel'); if (erro) erro.textContent = '';
+  };
+  if ($('#btn-salvar-tel')) $('#btn-salvar-tel').onclick = async () => {
+    if (!usuario) return;
+    const input = $('#novo-tel');
+    const erro = $('#erro-meu-tel');
+    const d = String((input && input.value) || '').replace(/\D/g, '');
+    if (erro) erro.textContent = '';
+    if (d.length < 10 || d.length > 13) { if (erro) erro.textContent = 'Telefone inválido (use DDD + número).'; return; }
+    const btn = $('#btn-salvar-tel');
+    if (btn) btn.disabled = true;
+    try {
+      const r = await fetch('/api/me/telefone', {
+        method: 'POST',
+        headers: headersMorador({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ telefone: d, userId: usuario.id })
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.erro || 'Não foi possível salvar.');
+      if (j.usuario) usuario = Object.assign({}, usuario, j.usuario);
+      salvarUsuario();
+      desenharMeuTelefone();
+      if (formMeuTel) formMeuTel.hidden = true;
+      if (btnEditarTel) btnEditarTel.hidden = false;
+      toast('Telefone atualizado.');
+    } catch (err) {
+      if (erro) erro.textContent = err.message;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
 
   // ---------- início
   carregarAptos().then(() => {
